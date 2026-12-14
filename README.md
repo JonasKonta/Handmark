@@ -6,6 +6,7 @@
 Handmark is a Chrome extension for drawing over web pages while you record, present, teach or research. It has:
 - a marker that looks hand-drawn
 - arrows that draw their own heads
+- sketchy hand-drawn boxes: square, rounded or oval
 - a highlighter, handwritten notes and a laser pointer
 
 Your drawings stay on the page and come back when you reopen it, weeks later too. Everything stays on your computer: no account, no server, no tracking.
@@ -44,6 +45,7 @@ Your drawings stay on the page and come back when you reopen it, weeks later too
 | Pen | `P` | An even line for precise marks. |
 | Highlighter | `H` | Wide, see-through, blends with the text underneath instead of covering it. |
 | Arrow | `A` | Draw any curve; a hand-style arrowhead is added at the end, angled along the curve. |
+| Box | `R` | Drag to draw a sketchy, hand-drawn box: **square corners**, **rounded corners** or **oval** (pick in the toolbar, or press `R` again to switch). Hold `Shift` for a perfect square or circle, `Alt` to draw from the centre. Each box keeps its own wobble when the page is reloaded. |
 | Text | `T` | Type a note in a handwriting font (Caveat). Supports Latin accents and diacritics (e.g. Ą Č Ę Ė Į Š Ų Ū Ž, é, ñ, ß). |
 | Laser pointer | `L` | A glowing trail that disappears after a moment. Never saved. |
 | Eraser | `E` | Removes whole marks you drag over. |
@@ -119,6 +121,7 @@ Single-key shortcuts only work while Handmark is running on the tab, and never w
 | `Alt+Shift+D` | Start / stop Handmark on this tab (change it at `chrome://extensions/shortcuts`) |
 | `F` | Drawing on / off |
 | `B` `P` `H` `A` `T` | Marker · Pen · Highlighter · Arrow · Text |
+| `R` | Box; press again to switch square → rounded → oval |
 | `L` `E` | Laser pointer · Eraser |
 | `V` or `Esc` | Click-through |
 | `1` `2` `3` | Size S / M / L |
@@ -323,7 +326,7 @@ Shared by every part of the extension. It defines `HM`:
 The drawing layer. It holds:
 - the closed shadow root UI: canvas, floating bar, toast, width notice, note input
 - pointer input for all tools, the stabiliser, hold-to-straighten, the eraser hit test and laser trails
-- the renderer (marker outline, pen, highlighter with `multiply` blending, arrowheads, text)
+- the renderer (marker outline, pen, highlighter with `multiply` blending, arrowheads, hand-drawn boxes, text)
 - undo and redo history (up to 200 steps, kept in memory)
 - loading and saving via the service worker, the single-page-app address watcher and the width check
 - keyboard shortcuts (only while active, only trusted events, never in editable fields)
@@ -406,7 +409,8 @@ The threat model and mitigations, the privacy policy (needed for the Chrome Web 
 ### Settings (`settings` key)
 ```jsonc
 {
-  "tool": "brush",        // brush | pen | hl | arrow | text | laser | eraser | through
+  "tool": "brush",        // brush | pen | hl | arrow | box | text | laser | eraser | through
+  "shape": "square",      // box corner style: square | round | oval
   "color": "#FFC702",     // #RRGGBB
   "custom": "#2F6BFF",    // last custom colour
   "size": 2,              // 1 | 2 | 3  →  4 | 7 | 12 px
@@ -428,12 +432,14 @@ The threat model and mitigations, the privacy policy (needed for the Chrome Web 
   "keep": true,
   "strokes": [
     { "t": "brush", "c": "#FFC702", "w": 7, "p": [x, y, ms, x, y, ms, …] },
-    { "t": "text",  "c": "#F6F0E2", "x": 120, "y": 340, "fs": 40, "v": "note text" }
+    { "t": "text",  "c": "#F6F0E2", "x": 120, "y": 340, "fs": 40, "v": "note text" },
+    { "t": "box",   "c": "#FA4101", "w": 7, "sh": "oval", "x": 80, "y": 200, "bw": 240, "bh": 90, "seed": 123456 }
   ]
 }
 ```
 - `p` is a flat list of points: page x, page y and milliseconds since the stroke began. The time is used to work out speed for the marker width.
 - Line types are `pen`, `brush`, `hl` (highlighter) and `arrow`.
+- A box stores its top-left corner (`x`, `y`), its size (`bw`, `bh`), the corner style `sh` (`square`, `round` or `oval`) and `seed`, a whole number from 0 to 2147483647 that fixes its hand-drawn wobble.
 
 ### Backup file
 ```jsonc

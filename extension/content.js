@@ -180,6 +180,7 @@
   }
   function pack(s) {
     if (s.t === 'text') return { t: 'text', c: s.c, x: r1(s.x), y: r1(s.y), fs: s.fs, v: s.v };
+    if (s.t === 'box') return { t: 'box', c: s.c, w: s.w, sh: s.sh, x: r1(s.x), y: r1(s.y), bw: r1(s.bw), bh: r1(s.bh), seed: s.seed };
     return { t: s.t, c: s.c, w: s.w, p: s.p.map(r1) };
   }
   const r1 = (v) => Math.round(v * 10) / 10;
@@ -189,6 +190,7 @@
       const wid = textWidth(s);
       return [s.x - 4, s.y - s.fs * 1.1, s.x + wid + 4, s.y + s.fs * 0.5];
     }
+    if (s.t === 'box') { const pad = s.w * 3 + 24; return [s.x - pad, s.y - pad, s.x + s.bw + pad, s.y + s.bh + pad]; }
     let a = Infinity, b = Infinity, c = -Infinity, d = -Infinity;
     for (let i = 0; i < s.p.length; i += 3) { const x = s.p[i], y = s.p[i + 1]; if (x < a) a = x; if (y < b) b = y; if (x > c) c = x; if (y > d) d = y; }
     const pad = s.w * 3 + 24;
@@ -280,6 +282,10 @@
     ui.canvas.setPointerCapture(e.pointerId);
     if (tool === 'laser') { cur = { laser: true }; laserPts.push({ x: e.clientX, y: e.clientY, t: p.t }); schedule(); return; }
     if (tool === 'eraser') { pushHistory(); cur = { erase: true, hit: false }; eraseAt(p); return; }
+    if (tool === 'box') {
+      cur = { t: 'box', c: st.settings.color, w: HM.SIZES[st.settings.size], sh: st.settings.shape, ax: p.x, ay: p.y, x: p.x, y: p.y, bw: 0, bh: 0, seed: (Math.random() * 0x7fffffff) >>> 0 };
+      schedule(); return;
+    }
     if (!HM.STROKE_TOOLS.includes(tool)) return;
     cur = { t: tool, c: st.settings.color, w: HM.SIZES[st.settings.size], p: [p.x, p.y, 0], t0: p.t, straight: false };
     last = p; armHold(); schedule();
@@ -289,6 +295,7 @@
     if (cur.laser) { laserPts.push({ x: e.clientX, y: e.clientY, t: now() }); if (laserPts.length > 400) laserPts.shift(); schedule(); return; }
     const p = docPoint(e);
     if (cur.erase) { eraseAt(p); return; }
+    if (cur.t === 'box') { boxFrom(cur, p, e); schedule(); return; }
     if (cur.straight) { if (Math.hypot(p.x - cur.end.x, p.y - cur.end.y) > 14) cur.straight = false; else return; }
     const k = STAB[st.settings.stab];
     const sp = { x: last.x + (p.x - last.x) * k, y: last.y + (p.y - last.y) * k, t: p.t };
@@ -304,6 +311,7 @@
     if (cur.laser) { cur = null; return; }
     if (cur.erase) { const hit = cur.hit; cur = null; if (hit) changed(); else st.undo.pop(); return; }
     const s = cur; cur = null;
+    if (s.t === 'box') { commitBox(s); return; }
     if (s.p.length === 3) s.p.push(s.p[0] + 0.5, s.p[1] + 0.5, 10);
     if (st.strokes.length >= HM.LIMITS.strokesPerPage) { toast('This page has reached the limit of ' + HM.LIMITS.strokesPerPage + ' marks'); schedule(); return; }
     const stroke = { t: s.t, c: s.c, w: s.w, p: s.p, done: now(), fade: st.settings.fade, fadeMs: st.settings.fadeMs };
@@ -311,6 +319,25 @@
     pushHistory(); st.strokes.push(stroke);
     schedule();
     if (!stroke.fade) { scheduleSave(); notifyPanel(); }
+  }
+  // Drag sets two corners. Shift makes a perfect square or circle, Alt draws out from the centre.
+  function boxFrom(b, p, e) {
+    let w = p.x - b.ax, h = p.y - b.ay;
+    if (e.shiftKey) { const m = Math.max(Math.abs(w), Math.abs(h)); w = (w < 0 ? -1 : 1) * m; h = (h < 0 ? -1 : 1) * m; }
+    let x = b.ax, y = b.ay;
+    if (e.altKey) { x -= w; y -= h; w *= 2; h *= 2; }
+    if (w < 0) { x += w; w = -w; }
+    if (h < 0) { y += h; h = -h; }
+    b.x = x; b.y = y; b.bw = w; b.bh = h;
+  }
+  function commitBox(b) {
+    if (b.bw < 6 && b.bh < 6) { schedule(); return; } // a click, not a drag
+    if (st.strokes.length >= HM.LIMITS.strokesPerPage) { toast('This page has reached the limit of ' + HM.LIMITS.strokesPerPage + ' marks'); schedule(); return; }
+    const box = { t: 'box', c: b.c, w: b.w, sh: b.sh, x: b.x, y: b.y, bw: b.bw, bh: b.bh, seed: b.seed, done: now(), fade: st.settings.fade, fadeMs: st.settings.fadeMs };
+    box.bb = bbox(box);
+    pushHistory(); st.strokes.push(box);
+    schedule();
+    if (!box.fade) { scheduleSave(); notifyPanel(); }
   }
   function armHold() { clearTimeout(holdTimer); holdTimer = setTimeout(straighten, HOLD_MS); }
   function straighten() {
@@ -327,6 +354,7 @@
       const b = s.bb; if (p.x < b[0] || p.x > b[2] || p.y < b[1] || p.y > b[3]) return true;
       if (s.t === 'text') return false;
       const r = 12 + s.w;
+      if (s.t === 'box') { for (const q of boxOutline(s)) if (Math.hypot(q[0] - p.x, q[1] - p.y) < r) return false; return true; }
       for (let i = 0; i < s.p.length; i += 3) if (Math.hypot(s.p[i] - p.x, s.p[i + 1] - p.y) < r) return false;
       return true;
     });
@@ -406,7 +434,92 @@
     for (let i = 1; i < n - 1; i++) g.quadraticCurveTo(p[i * 3], p[i * 3 + 1], (p[i * 3] + p[i * 3 + 3]) / 2, (p[i * 3 + 1] + p[i * 3 + 4]) / 2);
     g.lineTo(p[(n - 1) * 3], p[(n - 1) * 3 + 1]);
   }
+  // ---- hand-drawn boxes ----
+  // Seeded random numbers, so a box keeps the same wobble on every frame, reload and export.
+  function rng(seed) {
+    let a = seed >>> 0;
+    return () => { a = (a + 0x6D2B79F5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+  }
+  // Points along the outline with outward normals: [x, y, nx, ny]. At most ~1500 points, however big.
+  function roundRectPts(x, y, w, h, r) {
+    const pts = [], step = Math.max(6, (2 * (w + h)) / 1500);
+    const seg = (ax, ay, bx, by, nx, ny) => { const m = Math.max(1, Math.round(Math.hypot(bx - ax, by - ay) / step)); for (let i = 0; i < m; i++) pts.push([ax + (bx - ax) * i / m, ay + (by - ay) * i / m, nx, ny]); };
+    const arc = (cx, cy, a0) => { if (r <= 0) return; const m = Math.max(3, Math.round(r * 1.57 / step)); for (let i = 0; i < m; i++) { const a = a0 + (i / m) * Math.PI / 2; pts.push([cx + Math.cos(a) * r, cy + Math.sin(a) * r, Math.cos(a), Math.sin(a)]); } };
+    seg(x + r, y, x + w - r, y, 0, -1); arc(x + w - r, y + r, -Math.PI / 2);
+    seg(x + w, y + r, x + w, y + h - r, 1, 0); arc(x + w - r, y + h - r, 0);
+    seg(x + w - r, y + h, x + r, y + h, 0, 1); arc(x + r, y + h - r, Math.PI / 2);
+    seg(x, y + h - r, x, y + r, -1, 0); arc(x + r, y + r, Math.PI);
+    return pts;
+  }
+  function ellipsePts(cx, cy, rx, ry) {
+    const per = Math.PI * (3 * (rx + ry) - Math.sqrt((3 * rx + ry) * (rx + 3 * ry)));
+    const n = Math.min(1500, Math.max(24, Math.round(per / 6))), pts = [];
+    for (let i = 0; i < n; i++) {
+      const a = (i / n) * Math.PI * 2, c = Math.cos(a), sn = Math.sin(a), nx = c * ry, ny = sn * rx, m = Math.hypot(nx, ny) || 1;
+      pts.push([cx + c * rx, cy + sn * ry, nx / m, ny / m]);
+    }
+    return pts;
+  }
+  const cornerR = (s) => Math.min(40, Math.min(s.bw, s.bh) * 0.22 + 2, s.bw / 2, s.bh / 2);
+  function boxOutline(s) {
+    if (s.sh === 'oval') return ellipsePts(s.x + s.bw / 2, s.y + s.bh / 2, s.bw / 2, s.bh / 2);
+    return roundRectPts(s.x, s.y, s.bw, s.bh, s.sh === 'round' ? cornerR(s) : 0);
+  }
+  // One side of a square box: ends nudged and running past the corner, middle bowed a little.
+  function roughLine(g, x1, y1, x2, y2, R, k, over) {
+    const len = Math.hypot(x2 - x1, y2 - y1) || 1, ux = (x2 - x1) / len, uy = (y2 - y1) / len;
+    const j = (m) => (R() - 0.5) * 2 * m;
+    const e = Math.min(6, len * 0.05) * k;
+    const o1 = over * (0.2 + R() * 0.8), o2 = over * (0.2 + R() * 0.8);
+    const sx = x1 - ux * o1 + j(e), sy = y1 - uy * o1 + j(e), ex = x2 + ux * o2 + j(e), ey = y2 + uy * o2 + j(e);
+    const bow = j(Math.min(11, len * 0.03) * k), t = 0.35 + R() * 0.3;
+    g.moveTo(sx, sy); g.quadraticCurveTo(sx + (ex - sx) * t - uy * bow, sy + (ey - sy) * t + ux * bow, ex, ey);
+  }
+  // A closed outline drawn in one go: a slow wobble, and a start that the end overlaps without quite meeting.
+  function roughLoop(g, pts, R, k, amp) {
+    const n = pts.length;
+    const ph1 = R() * 6.283, ph2 = R() * 6.283, f2 = 2 + Math.floor(R() * 2);
+    const start = Math.floor(R() * n), extra = Math.max(1, Math.floor(n * (0.06 + R() * 0.08)));
+    const out = [];
+    for (let i = 0; i <= n + extra; i++) {
+      const q = pts[(start + i) % n], u = i / n;
+      const d = (Math.sin(u * 6.283 + ph1) * 0.6 + Math.sin(u * 6.283 * f2 + ph2) * 0.4) * amp * k;
+      const drift = i > n ? (i - n) / extra * amp * 0.9 * k : 0;
+      out.push(q[0] + q[2] * (d - drift), q[1] + q[3] * (d - drift));
+    }
+    const m = out.length / 2;
+    g.moveTo(out[0], out[1]);
+    for (let i = 1; i < m - 1; i++) g.quadraticCurveTo(out[i * 2], out[i * 2 + 1], (out[i * 2] + out[i * 2 + 2]) / 2, (out[i * 2 + 1] + out[i * 2 + 3]) / 2);
+    g.lineTo(out[(m - 1) * 2], out[(m - 1) * 2 + 1]);
+  }
+  function drawBox(g, s, alpha) {
+    const { x, y, bw: w, bh: h } = s;
+    if (w < 1 && h < 1) return;
+    const lw = Math.max(1.6, s.w * 0.42);
+    const k = Math.min(1, Math.max(0.35, Math.min(w, h) / 120)) * (0.8 + lw * 0.05);
+    g.save(); g.strokeStyle = s.c; g.lineCap = 'round'; g.lineJoin = 'round';
+    // two passes with different wobble, like a pen going round twice
+    for (let pass = 0; pass < 2; pass++) {
+      const R = rng(s.seed * 7 + pass * 101);
+      g.lineWidth = pass ? lw * 0.85 : lw;
+      g.globalAlpha = alpha * (pass ? 0.9 : 1);
+      g.beginPath();
+      if (s.sh === 'square') {
+        const over = Math.min(10, Math.min(w, h) * 0.08) + lw * 0.3;
+        roughLine(g, x, y, x + w, y, R, k, over);
+        roughLine(g, x + w, y, x + w, y + h, R, k, over);
+        roughLine(g, x + w, y + h, x, y + h, R, k, over);
+        roughLine(g, x, y + h, x, y, R, k, over);
+      } else {
+        roughLoop(g, boxOutline(s), R, k, s.sh === 'oval' ? 5.5 : 4.5);
+      }
+      g.stroke();
+    }
+    g.restore();
+  }
+
   function drawStroke(g, s, alpha) {
+    if (s.t === 'box') { drawBox(g, s, alpha); return; }
     g.save(); g.globalAlpha = alpha;
     if (s.t === 'text') { g.fillStyle = s.c; g.font = `700 ${s.fs}px ${FONT}`; g.fillText(s.v, s.x, s.y); g.restore(); return; }
     const p = s.p, n = p.length / 3;
@@ -453,7 +566,7 @@
       let a = 1; if (s.fade) { a = Math.max(0, 1 - (t - s.done) / s.fadeMs); animate = true; }
       drawStroke(g, s, a);
     }
-    if (cur && cur.p) { drawStroke(g, cur, 1); animate = true; }
+    if (cur && (cur.p || cur.t === 'box')) { drawStroke(g, cur, 1); animate = true; }
     laserPts = laserPts.filter((q) => t - q.t < 700);
     if (laserPts.length) {
       g.setTransform(d, 0, 0, d, 0, 0);
@@ -548,7 +661,13 @@
     else if (!st.drawing) handled = false;
     else {
       const map = { p: 'pen', b: 'brush', h: 'hl', a: 'arrow', t: 'text', l: 'laser', e: 'eraser', v: 'through' };
-      if (map[k]) setSettings({ tool: map[k] });
+      if (k === 'r') {
+        // R picks the box tool; pressed again it switches the corner style
+        if (st.settings.tool !== 'box') setSettings({ tool: 'box' });
+        else { const i = (HM.SHAPES.indexOf(st.settings.shape) + 1) % HM.SHAPES.length; setSettings({ shape: HM.SHAPES[i] }); }
+        toast('Box: ' + { square: 'square corners', round: 'rounded corners', oval: 'oval' }[st.settings.shape]);
+      }
+      else if (map[k]) setSettings({ tool: map[k] });
       else if (k === '1' || k === '2' || k === '3') setSettings({ size: Number(k) });
       else if (k === 's') { const v = (st.settings.stab + 1) % 3; setSettings({ stab: v }); toast('Stabiliser: ' + ['Off', 'Low', 'High'][v]); }
       else if (k === 'g') { setSettings({ fade: !st.settings.fade }); toast(st.settings.fade ? `Fade on: new marks disappear after ${st.settings.fadeMs / 1000} s` : 'Fade off'); }

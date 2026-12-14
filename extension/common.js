@@ -13,15 +13,16 @@
     Object.freeze({ hex: '#FA4101', name: 'Orange' }),
   ]);
   const SIZES = Object.freeze({ 1: 4, 2: 7, 3: 12 });
-  const TOOLS = Object.freeze(['brush', 'pen', 'hl', 'arrow', 'text', 'laser', 'eraser', 'through']);
+  const TOOLS = Object.freeze(['brush', 'pen', 'hl', 'arrow', 'box', 'text', 'laser', 'eraser', 'through']);
   const STROKE_TOOLS = Object.freeze(['pen', 'brush', 'hl', 'arrow']);
+  const SHAPES = Object.freeze(['square', 'round', 'oval']);
   const LAYOUTS = Object.freeze(['side', 'popup', 'floating']);
   const FADE_TIMES = Object.freeze([3000, 5000, 8000]);
   const COLOR_RE = /^#[0-9a-fA-F]{6}$/;
   const KEY_PREFIX = 'p:';
 
   const DEFAULTS = Object.freeze({
-    tool: 'brush', color: '#FFC702', custom: '#2F6BFF', size: 2, stab: 1,
+    tool: 'brush', shape: 'square', color: '#FFC702', custom: '#2F6BFF', size: 2, stab: 1,
     fade: false, fadeMs: 5000, layout: 'side', keepDefault: true,
   });
 
@@ -66,6 +67,7 @@
     const o = { ...DEFAULTS };
     if (!s || typeof s !== 'object') return o;
     if (TOOLS.includes(s.tool)) o.tool = s.tool;
+    if (SHAPES.includes(s.shape)) o.shape = s.shape;
     if (isColor(s.color)) o.color = s.color.toUpperCase();
     if (isColor(s.custom)) o.custom = s.custom.toUpperCase();
     if (Object.prototype.hasOwnProperty.call(SIZES, s.size)) o.size = Number(s.size);
@@ -80,6 +82,8 @@
   // Stored stroke shapes:
   //   line:  { t: 'pen'|'brush'|'hl'|'arrow', c: '#RRGGBB', w: number, p: [x, y, ms, x, y, ms, ...] }
   //   text:  { t: 'text', c, x, y, fs, v }
+  //   box:   { t: 'box', c, w, sh: 'square'|'round'|'oval', x, y, bw, bh, seed }
+  //          x, y is the top-left corner, bw × bh the size; seed fixes the hand-drawn wobble.
   // Coordinates are document pixels; ms is time since the stroke started.
   function sanitizeStroke(s) {
     if (!s || typeof s !== 'object') return null;
@@ -88,6 +92,12 @@
       const v = s.v.replace(/[\u0000-\u001F\u007F]/g, ' ').trim().slice(0, LIMITS.textLen);
       if (!v || !isColor(s.c) || !isNum(s.x) || !isNum(s.y) || !isNum(s.fs) || s.fs < 6 || s.fs > 200) return null;
       return { t: 'text', c: s.c.toUpperCase(), x: s.x, y: s.y, fs: s.fs, v };
+    }
+    if (s.t === 'box') {
+      if (!SHAPES.includes(s.sh) || !isColor(s.c) || !isNum(s.w) || s.w < 1 || s.w > 60) return null;
+      if (!isNum(s.x) || !isNum(s.y) || !isNum(s.bw) || !isNum(s.bh) || s.bw < 0 || s.bh < 0 || s.bw + s.bh < 2) return null;
+      if (!Number.isInteger(s.seed) || s.seed < 0 || s.seed > 0x7fffffff) return null;
+      return { t: 'box', c: s.c.toUpperCase(), w: s.w, sh: s.sh, x: s.x, y: s.y, bw: s.bw, bh: s.bh, seed: s.seed };
     }
     if (!STROKE_TOOLS.includes(s.t) || !isColor(s.c) || !isNum(s.w) || s.w < 1 || s.w > 60) return null;
     if (!Array.isArray(s.p) || s.p.length < 6 || s.p.length % 3 !== 0 || s.p.length > LIMITS.pointsPerStroke * 3) return null;
@@ -125,7 +135,7 @@
   }
 
   globalThis.HM = Object.freeze({
-    COLORS, SIZES, TOOLS, STROKE_TOOLS, LAYOUTS, FADE_TIMES, COLOR_RE, KEY_PREFIX, DEFAULTS, LIMITS,
+    COLORS, SIZES, TOOLS, STROKE_TOOLS, SHAPES, LAYOUTS, FADE_TIMES, COLOR_RE, KEY_PREFIX, DEFAULTS, LIMITS,
     normalizeUrl, isOpenableUrl, pageKey, hashKey, stableJson, isColor, sanitizeSettings, sanitizeStroke, sanitizePage,
   });
 })();

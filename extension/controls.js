@@ -13,6 +13,10 @@
     pen: [['path', 'M4 20l4-1 11-11-3-3L5 16z']],
     hl: [['path', 'M9 14l7-7 3 3-7 7z'], ['path', 'M9 14l-3 3v3h3l3-3'], ['path', 'M14 21h7']],
     arrow: [['path', 'M5 19C9 13 13 9 19 6'], ['path', 'M13 5.5l6 .5-1.5 6']],
+    box: [['path', 'M4.5 5.5C9 4.8 15 4.6 19.6 5.2M19.2 4.6c.5 4.6.6 9.4.2 14.6M19.8 18.9c-5 .6-10.2.7-15.4.1M4.9 19.4C4.3 14.6 4.2 9.8 4.6 5']],
+    square: [['path', 'M5 6c4.5-.6 9.5-.6 14 0M18.6 5.4c.5 4.3.5 8.8 0 13.2M19 18c-4.6.6-9.4.6-14 0M5.4 18.6C4.9 14.3 4.9 9.8 5.4 5.4']],
+    round: [['path', 'M9 5.2c2-.3 4.5-.3 6.3 0 2.6.4 3.8 1.6 4 4.1.2 1.9.2 3.8 0 5.6-.3 2.5-1.6 3.8-4.2 4-2 .2-4.1.2-6.1 0-2.6-.3-3.9-1.6-4.1-4.1-.2-1.9-.2-3.8 0-5.7.3-2.4 1.6-3.7 4.4-4.1']],
+    oval: [['path', 'M12.5 5.5c4.3 0 7.5 2.9 7.5 6.5s-3.4 6.6-8 6.6S4 15.7 4 12s3.8-6.6 8.4-6.6c1 0 1.9.1 2.7.4']],
     text: [['path', 'M5 6h14M12 6v13']],
     laser: [['circle', 12, 12, 3], ['path', 'M12 3v3M12 18v3M3 12h3M18 12h3']],
     eraser: [['path', 'M7 20h12'], ['path', 'M4 15l9-9 6 6-7 7H8z']],
@@ -25,9 +29,10 @@
     settings: [['circle', 12, 12, 3], ['path', 'M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1']],
   };
   const TOOL_INFO = [
-    ['brush', 'Marker brush (B)'], ['pen', 'Pen (P)'], ['hl', 'Highlighter (H)'], ['arrow', 'Arrow (A)'],
+    ['brush', 'Marker brush (B)'], ['pen', 'Pen (P)'], ['hl', 'Highlighter (H)'], ['arrow', 'Arrow (A)'], ['box', 'Box (R)'],
     ['text', 'Text (T)'], ['laser', 'Laser pointer (L)'], ['eraser', 'Eraser (E)'], ['through', 'Click-through: use the page (V or Esc)'],
   ];
+  const SHAPE_INFO = [['square', 'Square corners'], ['round', 'Rounded corners'], ['oval', 'Oval']];
   const STAB_NAMES = ['Off', 'Low', 'High'];
 
   function icon(doc, name) {
@@ -67,6 +72,7 @@
 .hmc.horiz .grp+.grp{border-left:1px solid #3c3a35;padding-left:4px;margin-left:2px}
 .hmc.horiz .lbl{display:none}
 .hmc.horiz .row{flex-wrap:nowrap;gap:2px}
+.hmc [hidden]{display:none!important}
 .hmc .menu{position:absolute;z-index:5;background:#1d1c1a;border:1px solid #3c3a35;border-radius:10px;padding:6px;display:grid;min-width:200px;box-shadow:0 10px 30px rgba(0,0,0,.4)}
 .hmc .menu button{text-align:left;padding:8px 10px;border-radius:6px;color:#f3eee4;display:flex;justify-content:space-between;gap:12px}
 .hmc .menu button:hover{background:#2f2d29}
@@ -88,6 +94,12 @@
     const toolRow = group('Tools');
     const toolBtns = {};
     for (const [name, title] of TOOL_INFO) { toolBtns[name] = tbtn(name, title, () => opts.onSetting({ tool: name })); toolRow.appendChild(toolBtns[name]); }
+
+    // corner style, only shown while the box tool is picked
+    const shapeRow = group('Box shape');
+    const shapeGroup = shapeRow.parentNode;
+    const shapeBtns = {};
+    for (const [name, title] of SHAPE_INFO) { shapeBtns[name] = tbtn(name, title + ' (R to switch)', () => opts.onSetting({ shape: name, tool: 'box' })); shapeRow.appendChild(shapeBtns[name]); }
 
     const colorRow = group('Colour');
     const swatches = [];
@@ -141,6 +153,8 @@
     function update(s) {
       current = s;
       for (const [name, b] of Object.entries(toolBtns)) b.setAttribute('aria-pressed', String(s.tool === name));
+      shapeGroup.hidden = s.tool !== 'box';
+      for (const [name, b] of Object.entries(shapeBtns)) b.setAttribute('aria-pressed', String(s.shape === name));
       for (const b of swatches) b.setAttribute('aria-pressed', String(b.dataset.c === s.color));
       customIn.value = s.custom.toLowerCase();
       custom.style.background = s.custom;

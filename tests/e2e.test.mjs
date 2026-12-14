@@ -94,6 +94,40 @@ try {
   const afterRedo = (await status()).count;
   check('undo and redo', afterUndo === 4 && afterRedo === 5, `${afterUndo} → ${afterRedo}`);
 
+  // boxes: R picks the box tool, pressing it again switches square → rounded → oval
+  await page.keyboard.press('r'); await wait(200);
+  await draw([[150, 380], [260, 440], [360, 480]]);
+  await page.keyboard.press('r'); await page.keyboard.press('r'); await wait(300);
+  await page.keyboard.down('Shift'); await draw([[700, 380], [820, 440], [950, 470]]); await page.keyboard.up('Shift');
+  await page.mouse.click(600, 650); // a click without dragging draws nothing
+  await wait(900);
+  s = await store();
+  let saved = s[`p:${BASE}/?x=1`].strokes;
+  const boxes = saved.filter((x) => x.t === 'box');
+  const sq = boxes.find((x) => x.sh === 'square'), ov = boxes.find((x) => x.sh === 'oval');
+  check('draws and saves square and oval boxes', saved.length === 7 && boxes.length === 2 && !!sq && !!ov, JSON.stringify(boxes));
+  check('box keeps its corners, size and seed', sq && sq.x === 150 && sq.y === 380 && sq.bw === 210 && sq.bh === 100 && Number.isInteger(sq.seed));
+  check('Shift draws a perfect circle', ov && ov.bw === ov.bh && ov.bw === 250, ov && `${ov.bw}×${ov.bh}`);
+  check('box corner style is remembered', s.settings.tool === 'box' && s.settings.shape === 'oval', JSON.stringify(s.settings));
+  const inked = await page.screenshot({ clip: { x: 140, y: 370, width: 20, height: 120 } });
+  await page.keyboard.press('e'); await draw([[120, 430], [150, 430], [185, 430]]); await wait(300);
+  const erased = (await status()).count;
+  check('eraser removes a box by its outline', erased === 6, String(erased));
+  const blank = await page.screenshot({ clip: { x: 140, y: 370, width: 20, height: 120 } });
+  check('box is drawn on the page', !inked.equals(blank));
+  for (let i = 0; i < 3; i++) { await page.keyboard.press('Control+z'); await wait(150); }
+  await wait(900);
+  s = await store();
+  check('undo removes boxes', (await status()).count === 5 && s[`p:${BASE}/?x=1`].strokes.length === 5);
+  const valid = await sw.evaluate(() => [
+    HM.sanitizeStroke({ t: 'box', c: '#fa4101', w: 7, sh: 'round', x: 1, y: 2, bw: 30, bh: 40, seed: 9, extra: 1 }),
+    HM.sanitizeStroke({ t: 'box', c: '#FA4101', w: 7, sh: 'star', x: 1, y: 2, bw: 30, bh: 40, seed: 9 }),
+    HM.sanitizeStroke({ t: 'box', c: '#FA4101', w: 7, sh: 'oval', x: 1, y: 2, bw: -30, bh: 40, seed: 9 }),
+    HM.sanitizeStroke({ t: 'box', c: '#FA4101', w: 7, sh: 'oval', x: 1, y: 2, bw: 30, bh: 40, seed: 1.5 }),
+    HM.sanitizeSettings({ shape: 'triangle' }).shape,
+  ]);
+  check('box data is validated', valid[0] && valid[0].c === '#FA4101' && !('extra' in valid[0]) && valid[1] === null && valid[2] === null && valid[3] === null && valid[4] === 'square', JSON.stringify(valid));
+
   // quick key presses must all stick (size, then tool), even though settings round-trip through the service worker
   await page.keyboard.press('2'); await page.keyboard.press('h'); await wait(500);
   const quick = await sw.evaluate(() => chrome.storage.local.get('settings'));

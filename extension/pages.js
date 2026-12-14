@@ -21,6 +21,7 @@
     let a = Infinity, b = Infinity, c = -Infinity, d = -Infinity;
     for (const s of page.strokes) {
       if (s.t === 'text') { a = Math.min(a, s.x); b = Math.min(b, s.y - s.fs); c = Math.max(c, s.x + s.v.length * s.fs * 0.45); d = Math.max(d, s.y); continue; }
+      if (s.t === 'box') { a = Math.min(a, s.x); b = Math.min(b, s.y); c = Math.max(c, s.x + s.bw); d = Math.max(d, s.y + s.bh); continue; }
       for (let i = 0; i < s.p.length; i += 3) { a = Math.min(a, s.p[i]); b = Math.min(b, s.p[i + 1]); c = Math.max(c, s.p[i]); d = Math.max(d, s.p[i + 1]); }
     }
     if (!Number.isFinite(a)) return;
@@ -31,6 +32,15 @@
       g.strokeStyle = s.c === '#F6F0E2' ? '#c9bfa6' : s.c;
       g.fillStyle = g.strokeStyle;
       if (s.t === 'text') { g.globalAlpha = 0.7; g.fillRect(X(s.x), Y(s.y - s.fs * 0.6), Math.max(4, s.v.length * s.fs * 0.45 * sc), Math.max(2, s.fs * 0.5 * sc)); g.globalAlpha = 1; continue; }
+      if (s.t === 'box') {
+        g.lineWidth = Math.max(1.2, s.w * 0.42 * sc);
+        const x = X(s.x), y = Y(s.y), w = s.bw * sc, h = s.bh * sc;
+        g.beginPath();
+        if (s.sh === 'oval') g.ellipse(x + w / 2, y + h / 2, w / 2, h / 2, 0, 0, Math.PI * 2);
+        else if (s.sh === 'round') g.roundRect(x, y, w, h, Math.min(w, h) * 0.22);
+        else g.rect(x, y, w, h);
+        g.stroke(); continue;
+      }
       g.globalAlpha = s.t === 'hl' ? 0.4 : 1;
       g.lineWidth = Math.max(1.2, s.w * sc * (s.t === 'hl' ? 3 : 1));
       g.beginPath(); g.moveTo(X(s.p[0]), Y(s.p[1]));

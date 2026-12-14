@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Handmark",
   "short_name": "Handmark",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Draw on any webpage like it's paper: hand-drawn marker, arrows, highlighter, notes and a laser pointer. Drawings stay on the page.",
   "minimum_chrome_version": "116",
   "icons": {
