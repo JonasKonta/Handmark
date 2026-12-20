@@ -119,6 +119,25 @@ try {
   await wait(900);
   s = await store();
   check('undo removes boxes', (await status()).count === 5 && s[`p:${BASE}/?x=1`].strokes.length === 5);
+  // variation: the same arrow or straightened line drawn twice must not come out identical
+  await page.keyboard.press('a');
+  await draw([[20, 330], [80, 320], [140, 308], [200, 300]]);
+  await draw([[20, 480], [80, 470], [140, 458], [200, 450]]);
+  await page.keyboard.press('p');
+  await draw([[20, 380], [80, 382], [140, 378], [200, 380]], 700);
+  await draw([[20, 530], [80, 532], [140, 528], [200, 530]], 700);
+  await wait(900);
+  const head1 = await page.screenshot({ clip: { x: 150, y: 260, width: 80, height: 80 } });
+  const head2 = await page.screenshot({ clip: { x: 150, y: 410, width: 80, height: 80 } });
+  check('each arrow gets its own head', !head1.equals(head2));
+  s = await store();
+  const pens = s[`p:${BASE}/?x=1`].strokes.filter((x) => x.t === 'pen' && x.p[0] === 20 && (x.p[1] === 380 || x.p[1] === 530));
+  const shape = (x) => x.p.map((v, i) => (i % 3 === 1 ? Math.round((v - x.p[1]) * 10) : Math.round(v * 10))).join();
+  check('each straightened line gets its own bow and pace', pens.length === 2 && shape(pens[0]) !== shape(pens[1]), String(pens.length));
+  for (let i = 0; i < 4; i++) { await page.keyboard.press('Control+z'); await wait(150); }
+  await wait(900);
+  check('undo removes the variation test marks', (await status()).count === 5);
+
   const valid = await sw.evaluate(() => [
     HM.sanitizeStroke({ t: 'box', c: '#fa4101', w: 7, sh: 'round', x: 1, y: 2, bw: 30, bh: 40, seed: 9, extra: 1 }),
     HM.sanitizeStroke({ t: 'box', c: '#FA4101', w: 7, sh: 'star', x: 1, y: 2, bw: 30, bh: 40, seed: 9 }),

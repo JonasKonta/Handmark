@@ -388,8 +388,17 @@
     if (!cur || !cur.p || cur.p.length < 18) return;
     const ax = cur.p[0], ay = cur.p[1], bx = cur.p[cur.p.length - 3], by = cur.p[cur.p.length - 2];
     const L = Math.hypot(bx - ax, by - ay); if (L < 30) return;
+    // Each straightened line gets its own slight bow (either side, peak off-centre) and pace,
+    // so repeated lines don't look stamped. The variation lives in the points, so it is saved as drawn.
     const n = Math.max(8, Math.round(L / 6)), p = [];
-    for (let i = 0; i <= n; i++) { const u = i / n; p.push(ax + (bx - ax) * u + Math.sin(u * Math.PI) * 0.6, ay + (by - ay) * u, u * 240); }
+    const nx = -(by - ay) / L, ny = (bx - ax) / L;
+    const bow = (Math.random() - 0.5) * 2 * Math.min(4, 0.6 + L * 0.012);
+    const skew = 0.7 + Math.random() * 0.6, dur = 180 + Math.random() * 140, ease = 0.15 + Math.random() * 0.35;
+    for (let i = 0; i <= n; i++) {
+      const u = i / n, b = Math.sin(Math.pow(u, skew) * Math.PI) * bow;
+      const t = u - ease * Math.sin(u * Math.PI * 2) / (Math.PI * 2); // slower at the ends, faster in the middle
+      p.push(ax + (bx - ax) * u + nx * b, ay + (by - ay) * u + ny * b, t * dur);
+    }
     cur.p = p; cur.straight = true; cur.end = { x: bx, y: by }; schedule(); toast('Straightened');
   }
   function eraseAt(p) {
@@ -504,6 +513,9 @@
     }
     return pts;
   }
+  // A stable seed for a line mark, from its first point. That point never moves (smoothing keeps it) and
+  // is rounded the same way it is saved, so the mark looks the same while drawing, after saving and after reload.
+  const seedOf = (p) => (Math.imul(Math.round(p[0] * 10), 73856093) ^ Math.imul(Math.round(p[1] * 10), 19349663)) >>> 0;
   const cornerR = (s) => Math.min(40, Math.min(s.bw, s.bh) * 0.22 + 2, s.bw / 2, s.bh / 2);
   function boxOutline(s) {
     if (s.sh === 'oval') return ellipsePts(s.x + s.bw / 2, s.y + s.bh / 2, s.bw / 2, s.bh / 2);
@@ -540,8 +552,13 @@
     const { x, y, bw: w, bh: h } = s;
     if (w < 1 && h < 1) return;
     const lw = Math.max(1.6, s.w * 0.42);
-    const k = Math.min(1, Math.max(0.35, Math.min(w, h) / 120)) * (0.8 + lw * 0.05);
+    // each box has its own character: rougher or neater, longer or shorter corner overshoot, a hint of tilt
+    const C = rng(s.seed ^ 0x5bd1e995);
+    const rough = 0.75 + C() * 0.55, overK = 0.5 + C() * 1.0;
+    const tilt = (C() - 0.5) * 2 * Math.min(0.009, 6 / (Math.hypot(w, h) / 2 || 1));
+    const k = Math.min(1, Math.max(0.35, Math.min(w, h) / 120)) * (0.8 + lw * 0.05) * rough;
     g.save(); g.strokeStyle = s.c; g.lineCap = 'round'; g.lineJoin = 'round';
+    if (tilt) { const cx = x + w / 2, cy = y + h / 2; g.translate(cx, cy); g.rotate(tilt); g.translate(-cx, -cy); }
     // two passes with different wobble, like a pen going round twice
     for (let pass = 0; pass < 2; pass++) {
       const R = rng(s.seed * 7 + pass * 101);
@@ -549,7 +566,7 @@
       g.globalAlpha = alpha * (pass ? 0.9 : 1);
       g.beginPath();
       if (s.sh === 'square') {
-        const over = Math.min(10, Math.min(w, h) * 0.08) + lw * 0.3;
+        const over = (Math.min(10, Math.min(w, h) * 0.08) + lw * 0.3) * overK;
         roughLine(g, x, y, x + w, y, R, k, over);
         roughLine(g, x + w, y, x + w, y + h, R, k, over);
         roughLine(g, x + w, y + h, x, y + h, R, k, over);
@@ -585,10 +602,20 @@
     if (s.t === 'arrow' && n > 2) {
       const ex = p[(n - 1) * 3], ey = p[(n - 1) * 3 + 1]; let k = n - 1;
       while (k > 0 && Math.hypot(p[k * 3] - ex, p[k * 3 + 1] - ey) < s.w * 3 + 10) k--;
-      const ang = Math.atan2(ey - p[k * 3 + 1], ex - p[k * 3]), h = s.w * 2.6 + 12;
+      const ang = Math.atan2(ey - p[k * 3 + 1], ex - p[k * 3]);
+      // every arrow gets its own head: spread, barb lengths, a lopsided side and a slight bend in each barb
+      const rnd = rng(seedOf(p));
+      const h = (s.w * 2.6 + 12) * (0.85 + rnd() * 0.3);
+      const a1 = 0.4 + rnd() * 0.2, a2 = 0.34 + rnd() * 0.2, l2 = 0.78 + rnd() * 0.26;
+      const flip = rnd() < 0.5 ? 1 : -1, bend1 = (rnd() - 0.5) * 0.35, bend2 = (rnd() - 0.5) * 0.35;
+      const barb = (da, len, bend) => {
+        const bx = ex + Math.cos(ang + Math.PI + da) * len, by = ey + Math.sin(ang + Math.PI + da) * len;
+        const mx = (bx + ex) / 2 - (by - ey) * bend, my = (by + ey) / 2 + (bx - ex) * bend;
+        return [bx, by, mx, my];
+      };
+      const [b1x, b1y, m1x, m1y] = barb(-a1 * flip, h, bend1), [b2x, b2y, m2x, m2y] = barb(a2 * flip, h * l2, bend2);
       g.strokeStyle = s.c; g.lineWidth = ws[n - 1] * 0.95; g.lineCap = 'round'; g.lineJoin = 'round'; g.beginPath();
-      g.moveTo(ex + Math.cos(ang + Math.PI - 0.5) * h, ey + Math.sin(ang + Math.PI - 0.5) * h); g.lineTo(ex, ey);
-      g.lineTo(ex + Math.cos(ang + Math.PI + 0.42) * h * 0.92, ey + Math.sin(ang + Math.PI + 0.42) * h * 0.92); g.stroke();
+      g.moveTo(b1x, b1y); g.quadraticCurveTo(m1x, m1y, ex, ey); g.quadraticCurveTo(m2x, m2y, b2x, b2y); g.stroke();
     }
     g.restore();
   }

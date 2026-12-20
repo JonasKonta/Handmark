@@ -54,6 +54,7 @@ Your drawings stay on the page and come back when you reopen it, weeks later too
 **Line correction**
 - **Stabiliser** (Off / Low / High, key `S`): the line trails slightly behind your cursor so small shakes smooth out. Low suits handwriting; High suits big shapes. Arrows also get extra smoothing into a clean curve, at the strength you pick here. The start point, end point and arrowhead direction stay where you drew them.
 - **Hold to straighten:** pause for half a second at the end of a stroke and it snaps into a straight line that keeps the marker's hand-drawn edge. Works for arrows too.
+- **No two marks alike:** every arrowhead, straightened line and box comes out slightly different (spread and length of the arrowhead barbs, the bow and pace of a straight line, how rough and tilted a box is), so repeated marks never look stamped. Each mark keeps its own look after saving and reloading.
 
 **For recordings and presentations**
 - **Fade mode** (`G`): new marks fade away after 3, 5 or 8 seconds and are never saved.

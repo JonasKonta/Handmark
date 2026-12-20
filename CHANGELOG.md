@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Natural variation: each arrowhead, straightened line and box is drawn slightly differently, so repeated marks don't look identical. Arrowheads vary in spread, barb length, lopsidedness and a slight bend; straightened lines get their own bow and pace; boxes vary in roughness, corner overshoot and a hint of tilt. A mark looks the same every time it is redrawn or reloaded. Arrowheads on drawings you already saved pick up their own variation too.
+
 ## 1.1.0 (2026-12-14)
 
 - New Box tool (`R`): sketchy, hand-drawn boxes with square corners, rounded corners or as an oval. Press `R` again to switch style; hold Shift for a perfect square or circle, Alt to draw from the centre. Each box keeps the same wobble after reloading. Works with colours, sizes, fade, undo, the eraser, saving and backups.
