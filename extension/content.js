@@ -216,10 +216,10 @@
       const wid = textWidth(s);
       return [s.x - 4, s.y - s.fs * 1.1, s.x + wid + 4, s.y + s.fs * 0.5];
     }
-    if (s.t === 'box') { const pad = s.w * 3 + 24; return [s.x - pad, s.y - pad, s.x + s.bw + pad, s.y + s.bh + pad]; }
+    if (s.t === 'box') { const pad = s.w * 3 + 44; return [s.x - pad, s.y - pad, s.x + s.bw + pad, s.y + s.bh + pad]; }
     let a = Infinity, b = Infinity, c = -Infinity, d = -Infinity;
     for (let i = 0; i < s.p.length; i += 3) { const x = s.p[i], y = s.p[i + 1]; if (x < a) a = x; if (y < b) b = y; if (x > c) c = x; if (y > d) d = y; }
-    const pad = s.w * 3 + 24;
+    const pad = s.w * 4 + 28;
     return [a - pad, b - pad, c + pad, d + pad];
   }
   function textWidth(s) {
@@ -392,8 +392,8 @@
     // so repeated lines don't look stamped. The variation lives in the points, so it is saved as drawn.
     const n = Math.max(8, Math.round(L / 6)), p = [];
     const nx = -(by - ay) / L, ny = (bx - ax) / L;
-    const bow = (Math.random() - 0.5) * 2 * Math.min(4, 0.6 + L * 0.012);
-    const skew = 0.7 + Math.random() * 0.6, dur = 180 + Math.random() * 140, ease = 0.15 + Math.random() * 0.35;
+    const bow = (Math.random() < 0.5 ? -1 : 1) * (0.35 + Math.random() * 0.65) * Math.min(10, 1 + L * 0.03);
+    const skew = 0.55 + Math.random() * 0.9, dur = 140 + Math.random() * 260, ease = 0.05 + Math.random() * 0.6;
     for (let i = 0; i <= n; i++) {
       const u = i / n, b = Math.sin(Math.pow(u, skew) * Math.PI) * bow;
       const t = u - ease * Math.sin(u * Math.PI * 2) / (Math.PI * 2); // slower at the ends, faster in the middle
@@ -407,7 +407,12 @@
       const b = s.bb; if (p.x < b[0] || p.x > b[2] || p.y < b[1] || p.y > b[3]) return true;
       if (s.t === 'text') return false;
       const r = 12 + s.w;
-      if (s.t === 'box') { for (const q of boxOutline(s)) if (Math.hypot(q[0] - p.x, q[1] - p.y) < r) return false; return true; }
+      if (s.t === 'box') {
+        const { tilt } = boxChar(s), cx = s.x + s.bw / 2, cy = s.y + s.bh / 2, c = Math.cos(-tilt), sn = Math.sin(-tilt);
+        const q0 = { x: cx + (p.x - cx) * c - (p.y - cy) * sn, y: cy + (p.x - cx) * sn + (p.y - cy) * c };
+        for (const q of boxOutline(s)) if (Math.hypot(q[0] - q0.x, q[1] - q0.y) < r) return false;
+        return true;
+      }
       for (let i = 0; i < s.p.length; i += 3) if (Math.hypot(s.p[i] - p.x, s.p[i + 1] - p.y) < r) return false;
       return true;
     });
@@ -548,14 +553,19 @@
     for (let i = 1; i < m - 1; i++) g.quadraticCurveTo(out[i * 2], out[i * 2 + 1], (out[i * 2] + out[i * 2 + 2]) / 2, (out[i * 2 + 1] + out[i * 2 + 3]) / 2);
     g.lineTo(out[(m - 1) * 2], out[(m - 1) * 2 + 1]);
   }
+  // Each box has its own character: rougher or neater, longer or shorter corner overshoot, a slight tilt
+  // (up to about 1.4°, and never more than 12 px at the corners).
+  function boxChar(s) {
+    const C = rng(s.seed ^ 0x5bd1e995);
+    const rough = 0.6 + C() * 1.0, overK = 0.3 + C() * 1.7;
+    const tilt = (C() - 0.5) * 2 * Math.min(0.025, 12 / (Math.hypot(s.bw, s.bh) / 2 || 1));
+    return { rough, overK, tilt };
+  }
   function drawBox(g, s, alpha) {
     const { x, y, bw: w, bh: h } = s;
     if (w < 1 && h < 1) return;
     const lw = Math.max(1.6, s.w * 0.42);
-    // each box has its own character: rougher or neater, longer or shorter corner overshoot, a hint of tilt
-    const C = rng(s.seed ^ 0x5bd1e995);
-    const rough = 0.75 + C() * 0.55, overK = 0.5 + C() * 1.0;
-    const tilt = (C() - 0.5) * 2 * Math.min(0.009, 6 / (Math.hypot(w, h) / 2 || 1));
+    const { rough, overK, tilt } = boxChar(s);
     const k = Math.min(1, Math.max(0.35, Math.min(w, h) / 120)) * (0.8 + lw * 0.05) * rough;
     g.save(); g.strokeStyle = s.c; g.lineCap = 'round'; g.lineJoin = 'round';
     if (tilt) { const cx = x + w / 2, cy = y + h / 2; g.translate(cx, cy); g.rotate(tilt); g.translate(-cx, -cy); }
@@ -605,9 +615,12 @@
       const ang = Math.atan2(ey - p[k * 3 + 1], ex - p[k * 3]);
       // every arrow gets its own head: spread, barb lengths, a lopsided side and a slight bend in each barb
       const rnd = rng(seedOf(p));
-      const h = (s.w * 2.6 + 12) * (0.85 + rnd() * 0.3);
-      const a1 = 0.4 + rnd() * 0.2, a2 = 0.34 + rnd() * 0.2, l2 = 0.78 + rnd() * 0.26;
-      const flip = rnd() < 0.5 ? 1 : -1, bend1 = (rnd() - 0.5) * 0.35, bend2 = (rnd() - 0.5) * 0.35;
+      const h = (s.w * 2.6 + 12) * (0.72 + rnd() * 0.6);
+      const a1 = 0.32 + rnd() * 0.4, a2 = 0.28 + rnd() * 0.38, l2 = 0.6 + rnd() * 0.5;
+      const flip = rnd() < 0.5 ? 1 : -1, bend1 = (rnd() - 0.5) * 0.42, bend2 = (rnd() - 0.5) * 0.42;
+      // about half the heads are drawn as two strokes that don't quite meet (or cross) at the tip
+      const split = rnd() < 0.5, o1 = (rnd() - 0.35) * 0.16 * h, o2 = (rnd() - 0.5) * 0.12 * h;
+      const tx = split ? ex + Math.cos(ang) * o1 - Math.sin(ang) * o2 : ex, ty = split ? ey + Math.sin(ang) * o1 + Math.cos(ang) * o2 : ey;
       const barb = (da, len, bend) => {
         const bx = ex + Math.cos(ang + Math.PI + da) * len, by = ey + Math.sin(ang + Math.PI + da) * len;
         const mx = (bx + ex) / 2 - (by - ey) * bend, my = (by + ey) / 2 + (bx - ex) * bend;
@@ -615,7 +628,9 @@
       };
       const [b1x, b1y, m1x, m1y] = barb(-a1 * flip, h, bend1), [b2x, b2y, m2x, m2y] = barb(a2 * flip, h * l2, bend2);
       g.strokeStyle = s.c; g.lineWidth = ws[n - 1] * 0.95; g.lineCap = 'round'; g.lineJoin = 'round'; g.beginPath();
-      g.moveTo(b1x, b1y); g.quadraticCurveTo(m1x, m1y, ex, ey); g.quadraticCurveTo(m2x, m2y, b2x, b2y); g.stroke();
+      g.moveTo(b1x, b1y); g.quadraticCurveTo(m1x, m1y, ex, ey);
+      if (split) g.moveTo(tx, ty);
+      g.quadraticCurveTo(m2x, m2y, b2x, b2y); g.stroke();
     }
     g.restore();
   }
