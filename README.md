@@ -235,7 +235,7 @@ flowchart LR
 - Width is `size × max(0.65, 1 − speed × 0.18)`, eased over the first and last three points for soft ends.
 - The stroke is drawn as one filled outline (left and right edges offset along the normal, smoothed with quadratic curves), so it never shows overlapping "beads".
 - The **stabiliser** moves each new point only part of the way towards the cursor: 100%, 45% or 20%.
-- **Hold to straighten** is a 500 ms timer that restarts on every movement. When it fires, the stroke is replaced by evenly spaced points on a straight line with a tiny natural wobble.
+- **Hold to straighten** is a 500 ms timer that restarts on every movement. When it fires, the stroke is replaced by evenly spaced points on a straight line with a small random bow (either side, peak slightly off-centre) and a pace that is slower at the ends, so each straightened line differs. Arrowheads and boxes take their variation from a seed: the arrow's first point, or the box's stored `seed`.
 
 **Saving:**
 - The content script never touches storage itself.
