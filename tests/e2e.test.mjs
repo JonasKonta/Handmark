@@ -203,6 +203,30 @@ try {
   const dls = await sw.evaluate(() => chrome.downloads.search({ state: 'complete' }));
   check('visible and full-page screenshots save', shots.every((r) => r && r.ok) && dls.length >= 2, JSON.stringify(shots));
 
+  // Updating or reloading the extension while Handmark runs on a tab: the old copy must stop drawing
+  // (it can no longer hear tool changes or save), and Handmark must start again without a page refresh.
+  await page.bringToFront(); await page.keyboard.press('p'); await wait(500);
+  const before = (await status()).count;
+  const ext = await ctx.newPage(); await ext.goto('chrome://extensions'); await wait(500);
+  await ext.evaluate((id) => new Promise((done) => chrome.developerPrivate.updateProfileConfiguration({ inDeveloperMode: true }, () => chrome.developerPrivate.reload(id, { failQuietly: true }, done))), extId);
+  await ext.close(); await page.bringToFront(); await wait(2500);
+  const area = { x: 10, y: 330, width: 240, height: 120 };
+  const clean = await page.screenshot({ clip: area });
+  await draw([[20, 340], [120, 400], [230, 440]]); await wait(300);
+  check('the old copy stops drawing after an update', clean.equals(await page.screenshot({ clip: area })));
+
+  const panel = await ctx.newPage(); await panel.goto(`chrome-extension://${extId}/panel.html`); await wait(800);
+  sw = ctx.serviceWorkers().filter((w) => w.url().includes(extId)).pop();
+  await page.bringToFront(); await wait(300);
+  const again = await sw.evaluate(new Function(`return (async () => { ${activeTab} return startOn(t.id, 'hm:activate'); })()`));
+  check('starts again after an update, with the drawings', again && again.active && again.count === before, JSON.stringify(again && again.count));
+  await panel.bringToFront(); await panel.click('button[aria-label="Box"]'); await wait(300);
+  await page.bringToFront(); await wait(200);
+  await draw([[20, 340], [120, 400], [230, 440]]); await wait(900);
+  s = await sw.evaluate(() => chrome.storage.local.get(null));
+  const lastMark = Object.values(s).filter((v) => v && v.strokes && v.url.startsWith(BASE)).flatMap((v) => v.strokes).pop();
+  check('Box picked in the side panel draws a box', lastMark && lastMark.t === 'box' && lastMark.bw === 210, JSON.stringify(lastMark));
+
   check('no page errors', pageErrors.length === 0, pageErrors.join('; '));
 } catch (e) {
   console.error(e); failures++;

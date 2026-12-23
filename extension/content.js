@@ -69,6 +69,7 @@
 `;
 
   function ensureUI() {
+    if (retired) return null;
     if (ui) { if (!ui.host.isConnected) (document.documentElement || document.body).appendChild(ui.host); return ui; }
     const host = document.createElement('div');
     const hs = host.style;
@@ -161,6 +162,35 @@
     ui.canvas.width = Math.max(1, Math.round(innerWidth * d));
     ui.canvas.height = Math.max(1, Math.round(innerHeight * d));
     schedule();
+  }
+
+  // When the extension is updated or reloaded, pages keep running the old copy of this script, but it can no longer
+  // reach the extension: tool changes don't arrive and nothing can be saved. So the old copy removes itself,
+  // instead of carrying on drawing with whatever tool was picked before.
+  let retired = false;
+  function orphaned() {
+    if (retired) return true;
+    let ok = false;
+    try { ok = !!chrome.runtime.id; } catch {}
+    if (!ok) retire();
+    return !ok;
+  }
+  function retire() {
+    retired = true;
+    clearTimeout(holdTimer); clearTimeout(saveTimer); saveTimer = 0;
+    if (raf) { cancelAnimationFrame(raf); raf = 0; }
+    clearInterval(urlTimer);
+    cur = null; textEl = null;
+    const wasActive = st.active;
+    st.active = false; st.drawing = false;
+    if (!ui) return;
+    const { host, toast: note } = ui;
+    for (const el of [...ui.root.children]) if (el !== note) el.remove();
+    ui = null;
+    if (!wasActive) { host.remove(); return; }
+    note.textContent = 'Handmark was updated. Click its icon to start it again on this page.';
+    note.hidden = false;
+    setTimeout(() => host.remove(), 6000);
   }
 
   let toastTimer = 0;
@@ -265,6 +295,7 @@
     return savePromise;
   }
   async function doSave() {
+    if (orphaned()) return;
     if (INCOGNITO || !st.key) return;
     const strokes = savedStrokes().map(pack);
     try {
@@ -300,6 +331,7 @@
   function docPoint(e) { return { x: e.clientX + window.scrollX, y: e.clientY + window.scrollY, t: now() }; }
 
   function onDown(e) {
+    if (orphaned()) return;
     if (!e.isTrusted || e.button !== 0 || !st.active || !st.drawing) return;
     e.preventDefault(); e.stopPropagation();
     const tool = st.settings.tool;
@@ -317,6 +349,7 @@
     last = p; armHold(); schedule();
   }
   function onMove(e) {
+    if (retired) return;
     if (!e.isTrusted || !cur) return;
     if (cur.laser) { laserPts.push({ x: e.clientX, y: e.clientY, t: now() }); if (laserPts.length > 400) laserPts.shift(); schedule(); return; }
     const p = docPoint(e);
@@ -474,7 +507,7 @@
   }
 
   // ---------- rendering ----------
-  function schedule() { if (!raf && ui) raf = requestAnimationFrame(render); }
+  function schedule() { if (!raf && ui && !retired) raf = requestAnimationFrame(render); }
 
   function widths(s) {
     const p = s.p, n = p.length / 3, out = new Array(n); let v = 0;
@@ -736,7 +769,7 @@
   }
   window.addEventListener('keydown', (e) => {
     // our own note box lives in a closed shadow root, so check it directly
-    if (!st.active || !e.isTrusted || textEl || isEditable(e) || e.repeat) return;
+    if (!st.active || !e.isTrusted || textEl || isEditable(e) || e.repeat || orphaned()) return;
     const k = e.key.toLowerCase(), mod = e.ctrlKey || e.metaKey;
     let handled = true;
     if (mod && !e.altKey && k === 'z' && st.drawing) { e.shiftKey ? redo() : undo(); }
@@ -836,7 +869,8 @@
   }
 
   // single-page apps change the address without reloading
-  setInterval(() => {
+  const urlTimer = setInterval(() => {
+    if (orphaned()) return;
     const u = HM.normalizeUrl(location.href);
     if (u !== st.url) { save().finally(() => loadPage().then(notifyPanel)); }
   }, 1000);

@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.2.1 (2026-12-23)
+
+- Fix: after Handmark was updated or reloaded, tabs where it was already running kept the old copy, which ignored the tool you picked (choosing Box still drew with the previous tool) and could not save. The old copy now removes itself and asks you to start Handmark again; saved drawings come back when you do.
+
 ## 1.2.0 (2026-12-20)
 
 - Natural variation: each arrowhead, straightened line and box is drawn slightly differently, so repeated marks don't look identical. Arrowheads vary in size, spread, barb length, lopsidedness and bend, and about half are drawn as two strokes that don't quite meet at the tip; straightened lines get a visible bow to either side and their own pace; boxes vary in roughness, corner overshoot and tilt (up to about 1.4°). A mark looks the same every time it is redrawn or reloaded. Arrowheads on drawings you already saved pick up their own variation too.
