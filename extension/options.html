@@ -18,7 +18,8 @@ h1 img{width:32px;height:32px;border-radius:7px}
 .opt input{margin-top:3px;accent-color:var(--yellow)}
 .opt b{display:block}
 .opt span{color:var(--muted);font-size:12.5px}
-select{font:inherit;background:#2a2926;color:var(--text);border:1px solid var(--line);border-radius:6px;padding:5px 8px}
+input[type=number]{width:76px;height:auto;text-align:right}
+select,.switch input[type=number]{font:inherit;background:#2a2926;color:var(--text);border:1px solid var(--line);border-radius:6px;padding:5px 8px}
 input[type=search]{font:inherit;background:#2a2926;color:var(--text);border:1px solid var(--line);border-radius:7px;padding:7px 10px;width:100%}
 .page{grid-template-columns:96px minmax(0,1fr)}
 .prev{width:96px;height:60px}
@@ -41,12 +42,23 @@ li b{color:var(--text)}
     <h3>Drawing</h3>
     <label class="switch"><span>Fade time when fade is on</span><select id="fadeMs"><option value="3000">3 seconds</option><option value="5000">5 seconds</option><option value="8000">8 seconds</option></select></label>
     <label class="switch"><span>Keep drawings on new pages by default</span><input type="checkbox" id="keepDefault"></label>
+    <label class="switch"><span>Drawings follow the page when the window is resized</span><input type="checkbox" id="follow"></label>
+    <p>Each mark sticks to the words or image you drew it on. Turn this off to pin marks to fixed positions instead.</p>
     <div class="row"><button class="btn" id="shortcutsBtn" type="button">Change keyboard shortcut…</button></div>
   </div>
 
   <div class="card">
+    <h3>Play drawings</h3>
+    <p>Play (Shift+P) hides your drawings and re-draws them in the order you made them. The floating bar hides just before the first stroke and comes back after the last one, so it stays out of screen recordings.</p>
+    <label class="switch"><span>3-second countdown on the Play button before it starts</span><input type="checkbox" id="playCountdown"></label>
+    <label class="switch"><span>Draw everything at the same time</span><input type="checkbox" id="playTogether"></label>
+    <label class="switch"><span>Speed</span><select id="playSpeed"><option value="1">Slow</option><option value="2">Normal (as you drew it)</option><option value="3">Fast</option></select></label>
+    <label class="switch"><span>Keep the toolbar hidden after the last drawing (seconds)</span><input type="number" id="playHide" min="0" max="600" step="0.5"></label>
+  </div>
+
+  <div class="card">
     <h3>Show drawings automatically when I come back</h3>
-    <p>By default Handmark only touches a page after you click its icon or press the shortcut, and your drawings come back when you do. Turn this on to see them as soon as a page opens. Chrome will ask to let Handmark “read and change data on all websites”: Handmark only uses this to draw its own layer and never reads, changes or sends page content.</p>
+    <p>By default Handmark only touches a page after you click its icon or press the shortcut, and your drawings come back when you do. Turn this on to see them as soon as a page opens. Chrome will ask to let Handmark “read and change data on all websites”: Handmark uses this to draw its own layer and to see which words or image a mark is on, so it can follow them. It never saves page text, changes the page or sends anything anywhere.</p>
     <label class="switch"><span id="autoLabel">Off</span><input type="checkbox" id="auto"></label>
   </div>
 

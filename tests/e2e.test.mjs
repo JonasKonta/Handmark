@@ -203,6 +203,25 @@ try {
   const dls = await sw.evaluate(() => chrome.downloads.search({ state: 'complete' }));
   check('visible and full-page screenshots save', shots.every((r) => r && r.ok) && dls.length >= 2, JSON.stringify(shots));
 
+  // Play from the side panel: the countdown shows on its button
+  const side = await ctx.newPage(); await side.goto(`chrome-extension://${extId}/panel.html`); await wait(500);
+  const [seconds, label] = await side.evaluate(async () => {
+    const host = document.createElement('div'); document.body.append(host);
+    const c = HandmarkControls.build(document, { layout: 'vertical', onSetting() {}, onAction() {}, onOpenSettings() {} }); host.append(c.el);
+    const btn = () => host.querySelector('button[aria-label="Play drawings"],button[aria-label="Stop"]');
+    c.setPlaying(true, 3); const n = btn().textContent; c.setPlaying(false); return [n, btn().getAttribute('aria-label')];
+  });
+  check('the Play button shows the countdown', seconds === '3' && label === 'Play drawings');
+  await side.close();
+  const optsPage = await ctx.newPage(); await optsPage.goto(`chrome-extension://${extId}/options.html`); await wait(300);
+  await optsPage.uncheck('#playCountdown'); await optsPage.check('#playTogether'); await optsPage.selectOption('#playSpeed', '3'); await optsPage.fill('#playHide', '7.5'); await optsPage.press('#playHide', 'Tab'); await wait(200);
+  const ps = (await store()).settings;
+  check('playback settings are saved', ps.playCountdown === false && ps.playTogether === true && ps.playSpeed === 3 && ps.playHide === 7.5 && ps.follow === true);
+  await optsPage.fill('#playHide', '-4'); await optsPage.press('#playHide', 'Tab'); await wait(200);
+  check('the hide time cannot go below 0', (await store()).settings.playHide === 0);
+  if (process.env.SHOTS) await optsPage.screenshot({ path: join(process.env.SHOTS, 'options.png'), fullPage: true });
+  await optsPage.close();
+
   // Updating or reloading the extension while Handmark runs on a tab: the old copy must stop drawing
   // (it can no longer hear tool changes or save), and Handmark must start again without a page refresh.
   await page.bringToFront(); await page.keyboard.press('p'); await wait(500);

@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.3.0 (2026-12-23)
+
+- Drawings follow the page: when the window is resized or the page changes, each mark moves with the words or image it was drawn on. Boxes and circles re-fit what they enclose, arrows keep pointing at their target, and handwriting stays together. Can be turned off in settings. Drawings from earlier versions start following once you open them at their original window width.
+- Play (`Shift+P` or the Play button): hides your drawings and re-draws them in the order you made them, scrolling to each one. `Esc` stops.
+- The 3-second countdown shows on the Play button. The floating bar hides just before the first stroke and comes back after the last one, to stay out of screen recordings.
+- Playback settings: countdown on/off, draw everything at the same time, speed (Slow / Normal / Fast), and how many seconds the toolbar stays hidden afterwards.
+- Privacy: to follow the page, Handmark saves where each mark's content sits in the page and a short one-way fingerprint of it. The text itself is never saved.
+
 ## 1.2.1 (2026-12-23)
 
 - Fix: after Handmark was updated or reloaded, tabs where it was already running kept the old copy, which ignored the tool you picked (choosing Box still drew with the previous tool) and could not save. The old copy now removes itself and asks you to start Handmark again; saved drawings come back when you do.

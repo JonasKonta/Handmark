@@ -7,6 +7,7 @@
   let settings = { ...HM.DEFAULTS };
   let tabId = null;
   let status = null;
+  let closeForPlay = false; // the pop-up shows the countdown, then gets out of the way
 
   $('settingsBtn').appendChild(HC.icon(document, 'settings'));
   $('settingsBtn').addEventListener('click', () => chrome.runtime.openOptionsPage());
@@ -36,6 +37,7 @@
       return;
     }
     status = await sendTab({ type: 'hm:action', name });
+    if (name === 'play') closeForPlay = MODE === 'popup';
     if (!status) setMsg('Start Handmark on this page first');
     render();
   }
@@ -54,6 +56,8 @@
 
   function render() {
     const s = status;
+    controls.setPlaying(!!(s && s.playing), s ? s.countdown : 0);
+    if (closeForPlay && s && s.playing && !s.countdown) window.close();
     const where = $('where'), sub = $('sub');
     where.replaceChildren();
     const dot = document.createElement('span'); dot.className = 'dot' + (s && s.active ? ' on' : '');

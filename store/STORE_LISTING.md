@@ -94,7 +94,7 @@ Regenerate the images after UI changes with `npm run store-assets`.
 | `unlimitedStorage` | Users can keep drawings on many pages; this prevents saved drawings from hitting the default storage limit. All data stays on the device. |
 | `sidePanel` | Shows Handmark's drawing tools in Chrome's side panel so they don't cover the page. |
 | `downloads` | Saves screenshots of the page with the user's drawings to the Downloads folder when the user asks for one. |
-| Host permission `<all_urls>` (optional) | Off by default. Requested only if the user turns on "Show drawings automatically when I come back", so saved drawings can appear as soon as a page opens. Handmark only draws its own layer and never reads, changes or transmits page content. |
+| Host permission `<all_urls>` (optional) | Off by default. Requested only if the user turns on "Show drawings automatically when I come back", so saved drawings can appear as soon as a page opens. Handmark only draws its own layer. It looks at the words or image under a mark, on the device only, so the mark can follow them when the page is resized. It never changes, stores or transmits page content. |
 
 **Remote code**
 > No, I am not using remote code. (All code is in the package; no external scripts, no `eval`.)

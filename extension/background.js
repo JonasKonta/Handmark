@@ -3,7 +3,7 @@
 'use strict';
 importScripts('common.js');
 
-const SCRIPT_FILES = ['common.js', 'controls.js', 'content.js'];
+const SCRIPT_FILES = ['common.js', 'anchor.js', 'controls.js', 'content.js'];
 const AUTO_ID = 'handmark-auto-restore';
 let cached = { ...HM.DEFAULTS };
 let settingsQueue = Promise.resolve(cached);
@@ -27,7 +27,10 @@ async function syncAutoRestore() {
     await chrome.scripting.registerContentScripts([{
       id: AUTO_ID, matches: ['<all_urls>'], js: SCRIPT_FILES, runAt: 'document_idle', allFrames: false, persistAcrossSessions: true,
     }]).catch(() => {});
-  } else if (!has && regs.length) {
+  } else if (has) {
+    // an earlier version may have registered a different list of files
+    await chrome.scripting.updateContentScripts([{ id: AUTO_ID, js: SCRIPT_FILES }]).catch(() => {});
+  } else if (regs.length) {
     await chrome.scripting.unregisterContentScripts({ ids: [AUTO_ID] }).catch(() => {});
   }
 }

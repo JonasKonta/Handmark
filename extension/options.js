@@ -11,10 +11,19 @@
     for (const r of document.querySelectorAll('input[name=layout]')) r.checked = r.value === settings.layout;
     $('fadeMs').value = String(settings.fadeMs);
     $('keepDefault').checked = settings.keepDefault;
+    for (const k of ['follow', 'playCountdown', 'playTogether']) $(k).checked = settings[k];
+    $('playSpeed').value = String(settings.playSpeed);
+    $('playHide').value = String(settings.playHide);
   }
   for (const r of document.querySelectorAll('input[name=layout]')) r.addEventListener('change', () => save({ layout: r.value }));
   $('fadeMs').addEventListener('change', (e) => save({ fadeMs: Number(e.target.value) }));
   $('keepDefault').addEventListener('change', (e) => save({ keepDefault: e.target.checked }));
+  for (const k of ['follow', 'playCountdown', 'playTogether']) $(k).addEventListener('change', (e) => save({ [k]: e.target.checked }));
+  $('playSpeed').addEventListener('change', (e) => save({ playSpeed: Number(e.target.value) }));
+  $('playHide').addEventListener('change', (e) => {
+    const v = e.target.valueAsNumber;
+    save(Number.isFinite(v) ? { playHide: Math.max(0, Math.min(600, v)) } : {}); // an empty field goes back to the last value
+  });
   $('shortcutsBtn').addEventListener('click', () => chrome.tabs.create({ url: 'chrome://extensions/shortcuts' }));
 
   async function showAuto() {

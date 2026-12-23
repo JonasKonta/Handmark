@@ -76,7 +76,7 @@ No third-party code, no build step, no remote code, no CDN. The only third-party
 Chrome blocks extensions on `chrome://` pages, the Chrome Web Store, other extensions' pages and the built-in PDF viewer. This is by design.
 
 ## Known limitations (not security issues)
-- Drawings are pinned to page coordinates. If a site changes its layout, or you use a different window width, marks can drift. Handmark warns and offers "Match width".
+- Marks follow the content they were drawn on. If that content is edited or removed, they stay at their original coordinates, and Handmark offers "Match width". The stored fingerprint is a 32-bit hash: it cannot be reversed, but someone with access to your browser profile could check a guess against it.
 - On apps that scroll inside a panel rather than the whole page (some web mail and docs apps), drawings follow the window, not the panel.
 - Full-page screenshots repeat sticky headers on each screen.
 

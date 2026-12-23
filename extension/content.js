@@ -13,7 +13,8 @@
   globalThis.__handmarkContent = true;
   const HM = globalThis.HM;
   const HC = globalThis.HandmarkControls;
-  if (!HM || !HC) return;
+  const HA = globalThis.HandmarkAnchor;
+  if (!HM || !HC || !HA) return;
 
   const STAB = [1, 0.45, 0.2];
   // extra smoothing for arrows (Off / Low / High): moving-average radius in points, and number of passes
@@ -38,6 +39,11 @@
   let fontState = 'none'; // none | loading | ready | failed
   let ready = null;
 
+  const anchors = HA.create(() => ui && ui.host);
+  let layoutDirty = false; // the page may have re-wrapped: re-place the marks before the next frame
+  let play = null;         // playback in progress
+  let quietTimer = 0;      // after playback the page stays clean for a moment, so a screen recording can be ended
+
   const dpr = () => Math.min(3, window.devicePixelRatio || 1);
   const now = () => performance.now();
 
@@ -46,6 +52,7 @@
 :host{all:initial}
 .ink{position:fixed;left:0;top:0;width:100vw;height:100vh;pointer-events:none;touch-action:none}
 .ink.on{pointer-events:auto;cursor:crosshair}
+.ink.on.playing{cursor:default}
 .bar{position:fixed;left:20px;top:16px;display:flex;align-items:center;gap:2px;padding:6px;background:rgba(27,26,24,.96);border:1px solid #3c3a35;border-radius:10px;box-shadow:0 8px 30px rgba(0,0,0,.35);pointer-events:auto;user-select:none;max-width:calc(100vw - 24px)}
 .bar[hidden],.notice[hidden],.toast[hidden]{display:none}
 .bar[data-collapsed="true"] .hmc{display:none}
@@ -114,6 +121,7 @@
     root.append(canvas, bar, notice, toast);
     (document.documentElement || document.body).appendChild(host);
     ui = { host, root, canvas, ctx, bar, grip, controls, toast, notice };
+    pageSize.observe(document.documentElement); if (document.body) pageSize.observe(document.body);
 
     // drag the floating bar: by either side handle, or by the grip (where a click without moving toggles drawing)
     function makeDraggable(el, onClick) {
@@ -149,12 +157,15 @@
     canvas.addEventListener('pointermove', onMove);
     canvas.addEventListener('pointerup', onUp);
     canvas.addEventListener('pointercancel', onUp);
-    window.addEventListener('resize', () => { sizeCanvas(); checkWidth(); }, { passive: true });
+    window.addEventListener('resize', () => { layoutDirty = true; sizeCanvas(); }, { passive: true });
     window.addEventListener('scroll', schedule, { passive: true });
     sizeCanvas();
     controls.update(st.settings);
     return ui;
   }
+
+  // Late images, fonts and opened sections also move content, not only window resizes
+  const pageSize = new ResizeObserver(() => { layoutDirty = true; schedule(); });
 
   function sizeCanvas() {
     if (!ui) return;
@@ -179,7 +190,7 @@
     retired = true;
     clearTimeout(holdTimer); clearTimeout(saveTimer); saveTimer = 0;
     if (raf) { cancelAnimationFrame(raf); raf = 0; }
-    clearInterval(urlTimer);
+    clearInterval(urlTimer); clearTimeout(quietTimer); quietTimer = 0; pageSize.disconnect(); play = null;
     cur = null; textEl = null;
     const wasActive = st.active;
     st.active = false; st.drawing = false;
@@ -195,7 +206,7 @@
 
   let toastTimer = 0;
   function toast(msg) {
-    if (!ui || st.capturing) return;
+    if (!ui || st.capturing || play || quietTimer) return;
     ui.toast.textContent = msg; ui.toast.hidden = false;
     clearTimeout(toastTimer); toastTimer = setTimeout(() => { if (ui) ui.toast.hidden = true; }, 2400);
   }
@@ -203,8 +214,10 @@
   function refreshUI() {
     if (!ui) return;
     ui.canvas.classList.toggle('on', st.active && st.drawing && st.settings.tool !== 'through');
-    ui.bar.hidden = !(st.active && st.settings.layout === 'floating') || st.capturing;
-    ui.bar.dataset.collapsed = String(!st.drawing);
+    ui.bar.hidden = !(st.active && st.settings.layout === 'floating') || st.capturing || (!!play && !countdown()) || !!quietTimer;
+    ui.canvas.classList.toggle('playing', !!play);
+    ui.controls.setPlaying(!!play, countdown());
+    ui.bar.dataset.collapsed = String(!st.drawing && !play);
     ui.controls.update(st.settings);
     schedule();
   }
@@ -229,15 +242,20 @@
   }
 
   // ---------- page data ----------
+  // s.base is the mark as it was drawn; s.x, s.p and so on are where it is now. Only the original is saved.
+  const geometry = (s) => (s.t === 'text' ? { x: s.x, y: s.y } : s.t === 'box' ? { x: s.x, y: s.y, bw: s.bw, bh: s.bh } : { p: s.p });
   function unpack(s) {
-    const o = { ...s, done: 0, fade: false };
+    const o = { ...s, done: 0, fade: false, base: geometry(s) };
     o.bb = bbox(o);
     return o;
   }
   function pack(s) {
-    if (s.t === 'text') return { t: 'text', c: s.c, x: r1(s.x), y: r1(s.y), fs: s.fs, v: s.v };
-    if (s.t === 'box') return { t: 'box', c: s.c, w: s.w, sh: s.sh, x: r1(s.x), y: r1(s.y), bw: r1(s.bw), bh: r1(s.bh), seed: s.seed };
-    return { t: s.t, c: s.c, w: s.w, p: s.p.map(r1) };
+    const g = s.base, o = { t: s.t, c: s.c };
+    if (s.t === 'text') Object.assign(o, { x: r1(g.x), y: r1(g.y), fs: s.fs, v: s.v });
+    else if (s.t === 'box') Object.assign(o, { w: s.w, sh: s.sh, x: r1(g.x), y: r1(g.y), bw: r1(g.bw), bh: r1(g.bh), seed: s.seed });
+    else Object.assign(o, { w: s.w, p: g.p.map(r1) });
+    for (const k of ['a', 'b']) if (s[k]) { o[k] = { ...s[k], r: s[k].r.map(r1) }; if (s[k].q) o[k].q = s[k].q.map(r1); }
+    return o;
   }
   const r1 = (v) => Math.round(v * 10) / 10;
 
@@ -258,7 +276,7 @@
   }
 
   async function loadPage() {
-    commitText();
+    commitText(); stopPlay();
     const url = HM.normalizeUrl(location.href);
     st.url = url; st.key = url ? HM.pageKey(url) : null;
     st.strokes = []; st.undo = []; st.redo = []; st.keep = st.settings.keepDefault; st.vwSaved = 0;
@@ -276,8 +294,126 @@
     }
     if (st.strokes.length) { ensureUI(); if (st.strokes.some((s) => s.t === 'text')) loadFont(); }
     if (ui) { for (const s of st.strokes) s.bb = bbox(s); }
-    checkWidth();
+    relayout(); checkWidth();
     schedule();
+  }
+
+  // ---------- following the page ----------
+  // How far a mark reaches, without line width: [left, top, right, bottom]
+  function inkOf(s, g = s.base) {
+    if (s.t === 'text') return [g.x, g.y - s.fs * 0.75, g.x + textWidth(s), g.y + s.fs * 0.15];
+    if (s.t === 'box') return [g.x, g.y, g.x + g.bw, g.y + g.bh];
+    let a = Infinity, b = Infinity, c = -Infinity, d = -Infinity;
+    for (let i = 0; i < g.p.length; i += 3) { a = Math.min(a, g.p[i]); b = Math.min(b, g.p[i + 1]); c = Math.max(c, g.p[i]); d = Math.max(d, g.p[i + 1]); }
+    return [a, b, c, d];
+  }
+  const ends = (p) => [[p[0], p[1]], [p[p.length - 3], p[p.length - 2]]];
+  const dot = ([x, y]) => [x - 1, y - 1, x + 1, y + 1];
+  const apart = (a, b) => Math.hypot(Math.max(0, b[0] - a[2], a[0] - b[2]), Math.max(0, b[1] - a[3], a[1] - b[3]));
+
+  // Handwriting is many separate strokes, and a note often sits at the end of an arrow. Marks that belong together
+  // share one anchor, so they move as one piece.
+  function sharedAnchor(ink, reach, before) {
+    for (let i = before - 1; i >= 0 && i >= before - 60; i--) {
+      const o = st.strokes[i];
+      if (o.fade || o.hid || o.loose || !o.a) continue;
+      const near = o.t === 'arrow' ? apart(ink, dot(ends(o.p)[0])) < reach && reach > 30 : (o.a.k === 'move' || o.a.k === 'side') && apart(ink, inkOf(o, o)) < reach;
+      if (!near) continue;
+      const r = anchors.measure(o.a);
+      if (!r) continue;
+      const [dx, dy] = o.a.q ? anchors.shift(o.a, r) : [0, 0];
+      return { ...o.a, r, ...(o.a.q ? { q: [o.a.q[0] + dx, o.a.q[1] + dy] } : {}) };
+    }
+    return null;
+  }
+  // Attach a mark, as it is on the page right now, to the content it is on
+  function attach(s, index, before = st.strokes.length) {
+    s.base = geometry(s); delete s.a; delete s.b; s.hid = s.loose = false;
+    if (s.fade) return;
+    const ink = inkOf(s), w = ink[2] - ink[0], h = ink[3] - ink[1];
+    let a = null, b = null;
+    if (s.t === 'arrow') {
+      const [tail, tip] = ends(s.p);
+      a = sharedAnchor(dot(tail), 60, before) || anchors.capture(dot(tail), 'move', index);
+      // people stop just short of what they point at, so look a little ahead of the tip
+      let k = s.p.length - 3; while (k > 0 && Math.hypot(tip[0] - s.p[k], tip[1] - s.p[k + 1]) < 24) k -= 3;
+      const dx = tip[0] - s.p[k], dy = tip[1] - s.p[k + 1], L = Math.hypot(dx, dy) || 1;
+      b = anchors.capture(dot([tip[0] + dx / L * 14, tip[1] + dy / L * 14]), 'move', index);
+    } else if (s.t === 'text') a = sharedAnchor(ink, 60, before) || anchors.capture(ink, 'move', index);
+    else if (s.t === 'box') a = anchors.capture(ink, 'fit', index);
+    else {
+      const [p0, p1] = ends(s.p), loop = w > 16 && h > 12 && Math.hypot(p1[0] - p0[0], p1[1] - p0[1]) < Math.max(w, h) * 0.35;
+      const flat = w > 30 && h < Math.max(8, w * 0.2);
+      if (loop) a = anchors.capture(ink, 'fit', index);
+      else if (flat) a = anchors.capture(ink, 'line', index);
+      if (!a || (a.k !== 'fit' && a.k !== 'line' && a.k !== 'scale')) a = sharedAnchor(ink, 28, before) || a || anchors.capture(ink, 'move', index);
+    }
+    if (a) s.a = a;
+    if (b) s.b = b;
+  }
+  // Marks saved by an earlier version have no anchor. If the window is as wide as when they were drawn, attach them now.
+  function attachOld() {
+    if (document.readyState !== 'complete' || !st.vwSaved || Math.abs(innerWidth - st.vwSaved) > 2) return;
+    const old = st.strokes.filter((s) => !s.fade && !s.a && !s.b);
+    if (!old.length) return;
+    const index = anchors.scan(), until = now() + 400;
+    st.strokes.forEach((s, i) => { if (old.includes(s) && now() < until) attach(s, index, i); });
+    if (st.strokes.some((s) => s.a || s.b)) scheduleSave();
+  }
+
+  // Put every mark where its content is now. Always worked out from the original drawing, so nothing drifts.
+  function relayout() {
+    layoutDirty = false;
+    if (retired) return;
+    const seen = new Map(), cache = new Map(), follow = st.settings.follow;
+    const keyOf = (a) => JSON.stringify([a.k, a.s.p, a.s.o, a.r, a.q]);
+    const measure = (a) => { const k = keyOf(a) + JSON.stringify(a.e || 0); if (!cache.has(k)) cache.set(k, anchors.measure(a, seen)); return cache.get(k); };
+    const wide = Math.max(innerWidth, document.documentElement.scrollWidth) - 4;
+    const keep = (lo, hi) => (lo < 4 || hi - lo > wide - 4 ? 4 - lo : hi > wide ? wide - hi : 0); // stay inside the page
+    const groups = new Map(), todo = [];
+    for (const s of st.strokes) {
+      if (s.fade) continue;
+      const ra = s.a && follow ? measure(s.a) : undefined, rb = s.b && follow ? measure(s.b) : undefined;
+      s.hid = s.t === 'arrow' ? ra === null && rb === null : ra === null; // its content is not shown right now
+      s.loose = !ra && !rb && !s.hid;
+      if (!s.hid) todo.push([s, ra, rb]);
+      if (ra && s.t !== 'arrow' && (s.a.k === 'move' || s.a.k === 'side')) {
+        const k = keyOf(s.a), ink = inkOf(s), g = groups.get(k);
+        if (!g) groups.set(k, { d: anchors.shift(s.a, ra), l: ink[0], r: ink[2] });
+        else { g.l = Math.min(g.l, ink[0]); g.r = Math.max(g.r, ink[2]); }
+      }
+    }
+    for (const g of groups.values()) if (Math.abs(g.d[0]) > 0.5) g.d[0] += keep(g.l + g.d[0], g.r + g.d[0]);
+    for (const [s, ra, rb] of todo) {
+      const b = s.base; let at = null;
+      if (s.t === 'arrow') {
+        if (ra || rb) {
+          const pts = ends(b.p), move = (a, r, pt) => {
+            if (!a || !r) return null;
+            const g = groups.get(keyOf(a)); if (g) return g.d;
+            const d = anchors.shift(a, r, pt); if (Math.abs(d[0]) > 0.5) d[0] += keep(pt[0] + d[0], pt[0] + d[0]);
+            return d;
+          };
+          const d0 = move(s.a, ra, pts[0]) || move(s.b, rb, pts[1]), d1 = move(s.b, rb, pts[1]) || d0;
+          at = bend(b.p, d0, d1);
+        }
+      } else if (ra) {
+        const g = groups.get(keyOf(s.a)), f = g ? (x, y) => [x + g.d[0], y + g.d[1]] : anchors.mapper(s.a, ra, inkOf(s), wide - (s.t === 'box' ? 24 : 0)); // room for overshooting corners
+        if (s.t === 'text') { const [x, y] = f(b.x, b.y); at = { x, y }; }
+        else if (s.t === 'box') { const [x, y] = f(b.x, b.y), q = f(b.x + b.bw, b.y + b.bh); at = { x, y, bw: q[0] - x, bh: q[1] - y }; }
+        else { const p = b.p.slice(); for (let i = 0; i < p.length; i += 3) [p[i], p[i + 1]] = f(p[i], p[i + 1]); at = { p }; }
+      }
+      Object.assign(s, at || b);
+      s.bb = bbox(s);
+    }
+  }
+  // Move an arrow's two ends separately, spreading the difference along its length
+  function bend(p, d0, d1) {
+    const n = p.length / 3, len = [0];
+    for (let i = 1; i < n; i++) len.push(len[i - 1] + Math.hypot(p[i * 3] - p[i * 3 - 3], p[i * 3 + 1] - p[i * 3 - 2]));
+    const out = p.slice(), all = len[n - 1] || 1;
+    for (let i = 0; i < n; i++) { const u = len[i] / all; out[i * 3] += d0[0] + (d1[0] - d0[0]) * u; out[i * 3 + 1] += d0[1] + (d1[1] - d0[1]) * u; }
+    return { p: out };
   }
 
   function savedStrokes() { return st.strokes.filter((s) => !s.fade); }
@@ -324,7 +460,7 @@
     if (!st.strokes.length) return;
     pushHistory(); st.strokes = []; changed(); toast('Page cleared · Ctrl+Z to undo');
   }
-  function changed() { schedule(); scheduleSave(); notifyPanel(); }
+  function changed() { layoutDirty = true; schedule(); scheduleSave(); notifyPanel(); }
   function notifyPanel() { chrome.runtime.sendMessage({ type: 'hm:changed' }).catch(() => {}); }
 
   // ---------- input ----------
@@ -336,6 +472,7 @@
     e.preventDefault(); e.stopPropagation();
     const tool = st.settings.tool;
     const p = docPoint(e);
+    if (play) return;
     if (tool === 'text') { placeText(e.clientX, e.clientY, p); return; }
     ui.canvas.setPointerCapture(e.pointerId);
     if (tool === 'laser') { cur = { laser: true }; laserPts.push({ x: e.clientX, y: e.clientY, t: p.t }); schedule(); return; }
@@ -376,7 +513,7 @@
     if (st.strokes.length >= HM.LIMITS.strokesPerPage) { toast('This page has reached the limit of ' + HM.LIMITS.strokesPerPage + ' marks'); schedule(); return; }
     const stroke = { t: s.t, c: s.c, w: s.w, p: s.p, done: now(), fade: st.settings.fade, fadeMs: st.settings.fadeMs };
     stroke.bb = bbox(stroke);
-    pushHistory(); st.strokes.push(stroke);
+    attach(stroke); pushHistory(); st.strokes.push(stroke);
     schedule();
     if (!stroke.fade) { scheduleSave(); notifyPanel(); }
   }
@@ -395,7 +532,7 @@
     if (st.strokes.length >= HM.LIMITS.strokesPerPage) { toast('This page has reached the limit of ' + HM.LIMITS.strokesPerPage + ' marks'); schedule(); return; }
     const box = { t: 'box', c: b.c, w: b.w, sh: b.sh, x: b.x, y: b.y, bw: b.bw, bh: b.bh, seed: b.seed, done: now(), fade: st.settings.fade, fadeMs: st.settings.fadeMs };
     box.bb = bbox(box);
-    pushHistory(); st.strokes.push(box);
+    attach(box); pushHistory(); st.strokes.push(box);
     schedule();
     if (!box.fade) { scheduleSave(); notifyPanel(); }
   }
@@ -437,6 +574,7 @@
   function eraseAt(p) {
     const before = st.strokes.length;
     st.strokes = st.strokes.filter((s) => {
+      if (s.hid) return true;
       const b = s.bb; if (p.x < b[0] || p.x > b[2] || p.y < b[1] || p.y > b[3]) return true;
       if (s.t === 'text') return false;
       const r = 12 + s.w;
@@ -482,7 +620,7 @@
     if (!v) return;
     const s = { t: 'text', c: t.c, x: t.x, y: t.y, fs: t.fs, v, done: now(), fade: t.fade, fadeMs: t.fadeMs };
     s.bb = bbox(s);
-    pushHistory(); st.strokes.push(s); schedule();
+    attach(s); pushHistory(); st.strokes.push(s); schedule();
     if (!s.fade) { scheduleSave(); notifyPanel(); }
   }
 
@@ -502,7 +640,7 @@
       }
       fontState = 'ready';
       for (const s of st.strokes) s.bb = bbox(s);
-      schedule();
+      layoutDirty = true; schedule();
     } catch { fontState = 'failed'; }
   }
 
@@ -560,17 +698,20 @@
     return roundRectPts(s.x, s.y, s.bw, s.bh, s.sh === 'round' ? cornerR(s) : 0);
   }
   // One side of a square box: ends nudged and running past the corner, middle bowed a little.
-  function roughLine(g, x1, y1, x2, y2, R, k, over) {
+  function roughLine(g, x1, y1, x2, y2, R, k, over, part = 1) {
     const len = Math.hypot(x2 - x1, y2 - y1) || 1, ux = (x2 - x1) / len, uy = (y2 - y1) / len;
     const j = (m) => (R() - 0.5) * 2 * m;
     const e = Math.min(6, len * 0.05) * k;
     const o1 = over * (0.2 + R() * 0.8), o2 = over * (0.2 + R() * 0.8);
     const sx = x1 - ux * o1 + j(e), sy = y1 - uy * o1 + j(e), ex = x2 + ux * o2 + j(e), ey = y2 + uy * o2 + j(e);
     const bow = j(Math.min(11, len * 0.03) * k), t = 0.35 + R() * 0.3;
-    g.moveTo(sx, sy); g.quadraticCurveTo(sx + (ex - sx) * t - uy * bow, sy + (ey - sy) * t + ux * bow, ex, ey);
+    if (part <= 0) return;
+    const f = Math.min(1, part), cx = sx + (ex - sx) * t - uy * bow, cy = sy + (ey - sy) * t + ux * bow, e2 = 1 - f;
+    g.moveTo(sx, sy);
+    g.quadraticCurveTo(sx + (cx - sx) * f, sy + (cy - sy) * f, e2 * e2 * sx + 2 * e2 * f * cx + f * f * ex, e2 * e2 * sy + 2 * e2 * f * cy + f * f * ey);
   }
   // A closed outline drawn in one go: a slow wobble, and a start that the end overlaps without quite meeting.
-  function roughLoop(g, pts, R, k, amp) {
+  function roughLoop(g, pts, R, k, amp, part = 1) {
     const n = pts.length;
     const ph1 = R() * 6.283, ph2 = R() * 6.283, f2 = 2 + Math.floor(R() * 2);
     const start = Math.floor(R() * n), extra = Math.max(1, Math.floor(n * (0.06 + R() * 0.08)));
@@ -581,7 +722,7 @@
       const drift = i > n ? (i - n) / extra * amp * 0.9 * k : 0;
       out.push(q[0] + q[2] * (d - drift), q[1] + q[3] * (d - drift));
     }
-    const m = out.length / 2;
+    const m = Math.max(2, Math.round(out.length / 2 * Math.min(1, part)));
     g.moveTo(out[0], out[1]);
     for (let i = 1; i < m - 1; i++) g.quadraticCurveTo(out[i * 2], out[i * 2 + 1], (out[i * 2] + out[i * 2 + 2]) / 2, (out[i * 2 + 1] + out[i * 2 + 3]) / 2);
     g.lineTo(out[(m - 1) * 2], out[(m - 1) * 2 + 1]);
@@ -594,7 +735,8 @@
     const tilt = (C() - 0.5) * 2 * Math.min(0.025, 12 / (Math.hypot(s.bw, s.bh) / 2 || 1));
     return { rough, overK, tilt };
   }
-  function drawBox(g, s, alpha) {
+  // part (0 to 1) draws only the beginning, for playback
+  function drawBox(g, s, alpha, part = 1) {
     const { x, y, bw: w, bh: h } = s;
     if (w < 1 && h < 1) return;
     const lw = Math.max(1.6, s.w * 0.42);
@@ -604,25 +746,27 @@
     if (tilt) { const cx = x + w / 2, cy = y + h / 2; g.translate(cx, cy); g.rotate(tilt); g.translate(-cx, -cy); }
     // two passes with different wobble, like a pen going round twice
     for (let pass = 0; pass < 2; pass++) {
+      const done = part >= 1 ? 1 : part * 2 - pass; // first one pass, then the other
+      if (done <= 0) break;
       const R = rng(s.seed * 7 + pass * 101);
       g.lineWidth = pass ? lw * 0.85 : lw;
       g.globalAlpha = alpha * (pass ? 0.9 : 1);
       g.beginPath();
       if (s.sh === 'square') {
         const over = (Math.min(10, Math.min(w, h) * 0.08) + lw * 0.3) * overK;
-        roughLine(g, x, y, x + w, y, R, k, over);
-        roughLine(g, x + w, y, x + w, y + h, R, k, over);
-        roughLine(g, x + w, y + h, x, y + h, R, k, over);
-        roughLine(g, x, y + h, x, y, R, k, over);
+        roughLine(g, x, y, x + w, y, R, k, over, done * 4);
+        roughLine(g, x + w, y, x + w, y + h, R, k, over, done * 4 - 1);
+        roughLine(g, x + w, y + h, x, y + h, R, k, over, done * 4 - 2);
+        roughLine(g, x, y + h, x, y, R, k, over, done * 4 - 3);
       } else {
-        roughLoop(g, boxOutline(s), R, k, s.sh === 'oval' ? 5.5 : 4.5);
+        roughLoop(g, boxOutline(s), R, k, s.sh === 'oval' ? 5.5 : 4.5, done);
       }
       g.stroke();
     }
     g.restore();
   }
 
-  function drawStroke(g, s, alpha) {
+  function drawStroke(g, s, alpha, head = 1) {
     if (s.t === 'box') { drawBox(g, s, alpha); return; }
     g.save(); g.globalAlpha = alpha;
     if (s.t === 'text') { g.fillStyle = s.c; g.font = `700 ${s.fs}px ${FONT}`; g.fillText(s.v, s.x, s.y); g.restore(); return; }
@@ -647,8 +791,8 @@
       while (k > 0 && Math.hypot(p[k * 3] - ex, p[k * 3 + 1] - ey) < s.w * 3 + 10) k--;
       const ang = Math.atan2(ey - p[k * 3 + 1], ex - p[k * 3]);
       // every arrow gets its own head: spread, barb lengths, a lopsided side and a slight bend in each barb
-      const rnd = rng(seedOf(p));
-      const h = (s.w * 2.6 + 12) * (0.72 + rnd() * 0.6);
+      const rnd = rng(seedOf(s.base && s.base.p || p)); // from where it was drawn, so the head keeps its shape when it moves
+      const h = (s.w * 2.6 + 12) * (0.72 + rnd() * 0.6) * head;
       const a1 = 0.32 + rnd() * 0.4, a2 = 0.28 + rnd() * 0.38, l2 = 0.6 + rnd() * 0.5;
       const flip = rnd() < 0.5 ? 1 : -1, bend1 = (rnd() - 0.5) * 0.42, bend2 = (rnd() - 0.5) * 0.42;
       // about half the heads are drawn as two strokes that don't quite meet (or cross) at the tip
@@ -668,9 +812,96 @@
     g.restore();
   }
 
+  // ---------- playback ----------
+  // Hides the drawings, counts down on the toolbar's Play button, then draws them again in the order they were made.
+  // The toolbar goes away LEAD_MS before the first stroke and returns settings.playHide seconds after the last, to keep it out of recordings.
+  const PACE = { 1: 0.5, 2: 1, 3: 2 };
+  const HEAD_MS = 180, GAP_MS = 260, COUNT_MS = 3000, LEAD_MS = 300, SCROLL_MS = 600;
+  const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+
+  // How long a mark takes to draw, in ms at normal speed. at: when each point of a line is reached.
+  function timing(s) {
+    if (s.t === 'text') return { ms: clamp(s.v.length * 70, 300, 4000) };
+    if (s.t === 'box') return { ms: clamp((s.bw + s.bh) * 1.6, 500, 1600) };
+    const p = s.p, n = p.length / 3, at = [0];
+    for (let i = 1; i < n; i++) at.push(at[i - 1] + clamp(p[i * 3 + 2] - p[i * 3 - 1], 0, 250)); // no long waits mid-line
+    const k = Math.max(1, 150 / (at[n - 1] || 1));
+    return { at: at.map((v) => v * k), ms: at[n - 1] * k + (s.t === 'arrow' ? HEAD_MS : 0) };
+  }
+  function drawPartial(g, item, t) {
+    const { s, at, ms } = item;
+    if (t >= ms) { drawStroke(g, s, 1); return; }
+    if (t <= 0) return;
+    if (s.t === 'box') { drawBox(g, s, 1, t / ms); return; }
+    if (s.t === 'text') {
+      g.save(); g.beginPath(); g.rect(s.x - s.fs, s.y - s.fs * 1.5, s.fs + (textWidth(s) + s.fs * 0.2) * t / ms, s.fs * 2.5); g.clip();
+      drawStroke(g, s, 1); g.restore(); return;
+    }
+    const n = at.length, p = s.p;
+    if (t >= at[n - 1]) { drawStroke(g, s, 1, (t - at[n - 1]) / HEAD_MS); return; }
+    let i = 1; while (at[i] < t) i++;
+    const f = (t - at[i - 1]) / (at[i] - at[i - 1] || 1), q = p.slice(0, i * 3);
+    for (let k = 0; k < 3; k++) q.push(p[i * 3 - 3 + k] + (p[i * 3 + k] - p[i * 3 - 3 + k]) * f);
+    drawStroke(g, { ...s, t: s.t === 'arrow' ? 'brush' : s.t, p: q }, 1);
+  }
+
+  // The number to show on the Play button, or 0 when there is none
+  const countdown = () => (play && play.count && play.wait > LEAD_MS ? Math.ceil(play.wait / 1000) : 0);
+
+  function startPlay() {
+    clearTimeout(quietTimer); quietTimer = 0;
+    commitText(); cur = null; clearTimeout(holdTimer);
+    relayout();
+    const items = st.strokes.filter((s) => !s.fade && !s.hid).map((s) => ({ s, ...timing(s) }));
+    if (!items.length) { toast('Nothing to play yet. Draw something first.'); return; }
+    ensureUI();
+    ui.toast.hidden = true; ui.notice.hidden = true; laserPts = [];
+    play = { items, i: 0, t: 0, last: now(), count: st.settings.playCountdown, wait: st.settings.playCountdown ? COUNT_MS : LEAD_MS, together: st.settings.playTogether, pace: PACE[st.settings.playSpeed], scroll: null, aimed: -1 };
+    refreshUI(); notifyPanel();
+  }
+  function stopPlay(finished = false) {
+    if (!play) return;
+    play = null;
+    clearTimeout(quietTimer);
+    quietTimer = finished && st.settings.playHide ? setTimeout(() => { quietTimer = 0; refreshUI(); checkWidth(); }, st.settings.playHide * 1000) : 0;
+    refreshUI(); checkWidth(); notifyPanel();
+  }
+  // Where to scroll so the next mark is comfortably in view, or null if it already is
+  function aim(s) {
+    const [x0, y0, x1, y1] = inkOf(s, s), m = 40, vw = innerWidth, vh = innerHeight;
+    const axis = (lo, hi, from, size) => (lo >= from + Math.min(m, lo) && hi <= from + size - m ? from : hi - lo > size - m * 2 ? lo - m : (lo + hi - size) / 2);
+    const max = document.documentElement;
+    const x = clamp(x0 >= scrollX && x1 <= scrollX + vw ? scrollX : axis(x0, x1, scrollX, vw), 0, Math.max(0, max.scrollWidth - max.clientWidth));
+    const y = clamp(axis(y0, y1, scrollY, vh), 0, Math.max(0, max.scrollHeight - max.clientHeight));
+    return Math.hypot(x - scrollX, y - scrollY) < 2 ? null : { x0: scrollX, y0: scrollY, x, y, t: 0 };
+  }
+  // Advance by one frame. Its own clock, so a hidden tab pauses instead of skipping ahead.
+  function stepPlay(t) {
+    const pl = play, dt = Math.min(100, t - pl.last); pl.last = t;
+    if (!pl.together && pl.i < pl.items.length && pl.aimed !== pl.i) { pl.aimed = pl.i; pl.scroll = aim(pl.items[pl.i].s); }
+    if (pl.scroll) {
+      const c = pl.scroll; c.t += dt;
+      const u = matchMedia('(prefers-reduced-motion: reduce)').matches ? 1 : Math.min(1, c.t / SCROLL_MS), e = u < 0.5 ? 2 * u * u : 1 - (2 - 2 * u) ** 2 / 2;
+      window.scrollTo({ left: c.x0 + (c.x - c.x0) * e, top: c.y0 + (c.y - c.y0) * e, behavior: 'instant' });
+      if (u >= 1) pl.scroll = null;
+    }
+    if (pl.wait > 0) {
+      const before = countdown(); pl.wait -= dt;
+      if (countdown() !== before) { refreshUI(); notifyPanel(); }
+      return;
+    }
+    if (pl.scroll) return;
+    pl.t += dt * pl.pace;
+    if (pl.together) { if (pl.items.every((q) => pl.t >= q.ms)) stopPlay(true); return; }
+    const end = pl.items[pl.i].ms;
+    if (pl.i === pl.items.length - 1 ? pl.t >= end : pl.t >= end + GAP_MS) { pl.i++; pl.t = 0; if (pl.i === pl.items.length) stopPlay(true); }
+  }
+
   function render() {
     raf = 0;
     if (!ui) return;
+    if (layoutDirty && !cur) { relayout(); checkWidth(); }
+    if (play) stepPlay(now());
     if (!ui.host.isConnected) (document.documentElement || document.body).appendChild(ui.host);
     const g = ui.ctx, d = dpr(), t = now();
     g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, ui.canvas.width, ui.canvas.height);
@@ -680,7 +911,11 @@
     const sx = window.scrollX, sy = window.scrollY, vx2 = sx + innerWidth, vy2 = sy + innerHeight;
     g.setTransform(d, 0, 0, d, -sx * d, -sy * d);
     let animate = false;
-    for (const s of st.strokes) {
+    if (play) {
+      play.items.forEach((q, i) => { if (play.together || i <= play.i) drawPartial(g, q, play.wait > 0 ? 0 : play.together || i === play.i ? play.t : Infinity); });
+      animate = true;
+    } else for (const s of st.strokes) {
+      if (s.hid) continue;
       const b = s.bb; if (b[2] < sx || b[0] > vx2 || b[3] < sy || b[1] > vy2) { if (s.fade) animate = true; continue; }
       let a = 1; if (s.fade) { a = Math.max(0, 1 - (t - s.done) / s.fadeMs); animate = true; }
       drawStroke(g, s, a);
@@ -705,12 +940,12 @@
 
   // ---------- width notice ----------
   function widthMismatch() {
-    return !!(st.vwSaved && savedStrokes().length && Math.abs(innerWidth - st.vwSaved) / st.vwSaved > 0.08);
+    return !!(st.vwSaved && savedStrokes().some((s) => s.loose) && Math.abs(innerWidth - st.vwSaved) / st.vwSaved > 0.08);
   }
   function checkWidth() {
     if (!ui) return;
     const n = ui.notice;
-    if (!st.active || st.widthNoticeDismissed || !widthMismatch() || st.capturing) { n.hidden = true; return; }
+    if (!st.active || st.widthNoticeDismissed || !widthMismatch() || st.capturing || play || quietTimer) { n.hidden = true; return; }
     n.replaceChildren();
     const msg = document.createElement('div');
     msg.textContent = `These drawings were made in a ${st.vwSaved}px wide window. This one is ${Math.round(innerWidth)}px, so marks may not line up with the text.`;
@@ -731,11 +966,12 @@
     await ready;
     ensureUI();
     st.active = true; st.drawing = true;
+    attachOld();
     refreshUI(); checkWidth();
     toast(st.settings.layout === 'floating' ? 'Handmark on · F turns drawing on/off' : 'Handmark on · F turns drawing on/off · Esc to click the page');
   }
   function deactivate() {
-    commitText(); cur = null;
+    commitText(); cur = null; stopPlay();
     st.active = false; st.drawing = false;
     if (ui) ui.notice.hidden = true;
     refreshUI(); save();
@@ -749,6 +985,8 @@
     notifyPanel();
   }
   function runAction(name) {
+    if (name === 'play') { if (play) stopPlay(); else startPlay(); return; }
+    stopPlay();
     if (name === 'undo') undo();
     else if (name === 'redo') redo();
     else if (name === 'clear') clearPage();
@@ -769,13 +1007,18 @@
   }
   window.addEventListener('keydown', (e) => {
     // our own note box lives in a closed shadow root, so check it directly
-    if (!st.active || !e.isTrusted || textEl || isEditable(e) || e.repeat || orphaned()) return;
+    if ((!st.active && !play) || !e.isTrusted || textEl || isEditable(e) || e.repeat || orphaned()) return;
     const k = e.key.toLowerCase(), mod = e.ctrlKey || e.metaKey;
     let handled = true;
+    if (play) { // only stopping works while playing; everything else goes to the page
+      if (k === 'escape' || (k === 'p' && e.shiftKey && !mod)) { stopPlay(); e.preventDefault(); e.stopPropagation(); }
+      return;
+    }
     if (mod && !e.altKey && k === 'z' && st.drawing) { e.shiftKey ? redo() : undo(); }
     else if (mod && e.shiftKey && !e.altKey && k === 's') runAction('shot-visible');
     else if (mod && e.shiftKey && !e.altKey && k === 'f') runAction('shot-full');
     else if (mod || e.altKey) handled = false;
+    else if (k === 'p' && e.shiftKey) runAction('play');
     else if (k === 'f') toggleDrawing();
     else if (k === 'escape') { if (st.drawing) setSettings({ tool: 'through' }); else handled = false; }
     else if (!st.drawing) handled = false;
@@ -802,7 +1045,7 @@
     return {
       active: st.active, drawing: st.drawing, url: st.url, title: (document.title || '').slice(0, 200),
       count: savedStrokes().length, keep: st.keep, vwSaved: st.vwSaved, vw: Math.round(innerWidth),
-      outerWidth: Math.round(window.outerWidth), mismatch: widthMismatch(), incognito: INCOGNITO,
+      outerWidth: Math.round(window.outerWidth), mismatch: widthMismatch(), playing: !!play, countdown: countdown(), incognito: INCOGNITO,
     };
   }
   const frames = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
@@ -817,13 +1060,13 @@
       case 'hm:toggle-drawing': toggleDrawing(); reply(status()); return;
       case 'hm:status': ready.then(() => reply(status())); return true;
       case 'hm:action':
-        if (['undo', 'redo', 'clear'].includes(msg.name)) runAction(msg.name);
+        if (['undo', 'redo', 'clear', 'play'].includes(msg.name)) runAction(msg.name);
         reply(status()); return;
       case 'hm:set-keep':
         if (typeof msg.keep === 'boolean') { st.keep = msg.keep; save().then(() => reply(status())); return true; }
         reply(status()); return;
       case 'hm:capture-prepare':
-        commitText();
+        commitText(); stopPlay();
         st.capturing = true; captureRestore = { x: window.scrollX, y: window.scrollY };
         if (ui) { ui.toast.hidden = true; ui.notice.hidden = true; }
         refreshUI();
@@ -841,7 +1084,7 @@
       }
       case 'hm:settings': {
         if (pendingSettings > 0) return;
-        const prevLayout = st.settings.layout;
+        const prevLayout = st.settings.layout; layoutDirty = true;
         st.settings = HM.sanitizeSettings(msg.settings);
         if (prevLayout !== st.settings.layout) commitText();
         refreshUI(); return;
@@ -874,6 +1117,7 @@
     const u = HM.normalizeUrl(location.href);
     if (u !== st.url) { save().finally(() => loadPage().then(notifyPanel)); }
   }, 1000);
+  window.addEventListener('load', () => { layoutDirty = true; schedule(); });
   window.addEventListener('pagehide', () => { if (saveTimer) save(); });
 
   ready = loadSettings().then(loadPage).catch(() => {});

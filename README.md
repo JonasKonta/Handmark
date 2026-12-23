@@ -59,6 +59,7 @@ Your drawings stay on the page and come back when you reopen it, weeks later too
 **For recordings and presentations**
 - **Fade mode** (`G`): new marks fade away after 3, 5 or 8 seconds and are never saved.
 - **Laser pointer** for pointing without leaving marks.
+- **Play** (`Shift+P`): counts down 3 seconds on the Play button, then re-draws all your marks one by one in the order you made them, scrolling to each. The floating bar hides just before the first stroke and returns a few seconds after the last (you choose how many). In settings you can turn off the countdown, draw everything at the same time, or change the speed. Chrome's side panel can't be hidden by an extension, so close it or crop it out if you record the whole window.
 - **Side panel layout:** the controls dock in Chrome's side panel, so they never cover the page and are easy to crop out of a screen recording.
 
 **Three layouts for the controls** (choose in Settings)
@@ -123,6 +124,7 @@ Single-key shortcuts only work while Handmark is running on the tab, and never w
 | `F` | Drawing on / off |
 | `B` `P` `H` `A` `T` | Marker · Pen · Highlighter · Arrow · Text |
 | `R` | Box; press again to switch square → rounded → oval |
+| `Shift+P` | Play / stop (`Esc` also stops) |
 | `L` `E` | Laser pointer · Eraser |
 | `V` or `Esc` | Click-through |
 | `1` `2` `3` | Size S / M / L |
@@ -160,7 +162,8 @@ Open them with the gear icon in the controls, or right-click the toolbar icon �
   - **plain `#anchors` are removed**, but app routes like `#/settings` or `#!page` are kept
   - **login details in the address are removed**
 - **Page coordinates:** marks are pinned to positions on the page, not on the screen, so they scroll with the content.
-- **Window width:** Handmark remembers the window width you drew at. If you come back at a noticeably different width (more than 8%), the text may have reflowed, so you get a notice with **Match width** (resizes the window) or **Show anyway**.
+- **Following the page:** each mark is attached to the words or image it was drawn on. When the window is resized, or the page moves its content, the mark goes along: boxes and circles re-fit what they enclose, arrows keep pointing at their target, notes beside the text keep their distance. If an underlined phrase wraps onto two lines, the underline covers the part on the first line. A mark hides while its content is hidden. Turn this off in settings to pin marks to fixed positions.
+- **Window width:** if some marks can't find their content (the page changed, or they were drawn with an older version) and the window is more than 8% wider or narrower than when you drew, you get a notice with **Match width** (resizes the window) or **Show anyway**.
 - **Not saved:**
   - fading marks and the laser
   - anything in incognito windows
@@ -276,6 +279,7 @@ handmark/
 │       └── icon-16.png, icon-32.png, icon-48.png, icon-128.png
 ├── tests/
 │   ├── e2e.test.mjs
+│   ├── follow-play.test.mjs
 │   └── fixtures/
 │       ├── article.html
 │       └── malicious-backup.json
@@ -323,6 +327,9 @@ Shared by every part of the extension. It defines `HM`:
 - **`isOpenableUrl`:** only `http:` and `https:` addresses may be opened from the saved list.
 - **`pageKey`, `hashKey`, `stableJson`:** storage key helpers and order-independent comparison.
 
+### `extension/anchor.js` (runs in the web page)
+Finds the words or image a mark is on, finds them again later, and works out how far they moved.
+
 ### `extension/content.js` (runs in the web page)
 The drawing layer. It holds:
 - the closed shadow root UI: canvas, floating bar, toast, width notice, note input
@@ -369,6 +376,9 @@ Caveat Bold in two subsets (Latin, and Latin Extended for diacritics), downloade
 
 ### `extension/icons/`
 The extension icon at 16, 32, 48 and 128 px: a hand-drawn yellow loop over a cream underline on a dark rounded square.
+
+### `tests/follow-play.test.mjs`
+Tests that marks stay on their words and images at several window widths, and playback: order, countdown, hidden toolbar, speed. `PART=follow` or `PART=play` runs one half.
 
 ### `tests/e2e.test.mjs`
 End-to-end tests with Playwright. They start a local web server, load a test copy of the extension into Chromium with site access granted (a test can't click the toolbar icon), and check:
@@ -419,7 +429,12 @@ The threat model and mitigations, the privacy policy (needed for the Chrome Web 
   "fade": false,
   "fadeMs": 5000,         // 3000 | 5000 | 8000
   "layout": "side",       // side | popup | floating
-  "keepDefault": true
+  "keepDefault": true,
+  "follow": true,         // marks move with the content they were drawn on
+  "playCountdown": true,
+  "playTogether": false,
+  "playSpeed": 2,         // 1 slow | 2 normal | 3 fast
+  "playHide": 3           // seconds the floating bar stays hidden after playback (0 to 600)
 }
 ```
 
@@ -439,6 +454,7 @@ The threat model and mitigations, the privacy policy (needed for the Chrome Web 
 }
 ```
 - `p` is a flat list of points: page x, page y and milliseconds since the stroke began. The time is used to work out speed for the marker width.
+- Any mark can have `a` (and arrows `b`, for the tip): the content it is attached to, as a position in the page, a short fingerprint and where it was when drawn. The format is described at the top of `extension/anchor.js`. Coordinates are always the original ones.
 - Line types are `pen`, `brush`, `hl` (highlighter) and `arrow`.
 - A box stores its top-left corner (`x`, `y`), its size (`bw`, `bh`), the corner style `sh` (`square`, `round` or `oval`) and `seed`, a whole number from 0 to 2147483647 that fixes its hand-drawn wobble.
 
@@ -475,7 +491,7 @@ All messages are `{ type: 'hm:…', … }`. Every receiver checks `sender.id ===
 |---|---|
 | `hm:activate` / `hm:toggle-session` | Start Handmark / start or stop it |
 | `hm:toggle-drawing` | Drawing on/off |
-| `hm:status` | Returns `{active, drawing, url, title, count, keep, vwSaved, vw, outerWidth, mismatch, incognito}` |
+| `hm:status` | Returns `{active, drawing, url, title, count, keep, vwSaved, vw, outerWidth, mismatch, playing, countdown, incognito}` |
 | `hm:action` `{name}` | `undo`, `redo` or `clear` |
 | `hm:set-keep` `{keep}` | Keep drawings on this page |
 | `hm:settings` `{settings}` | Settings changed elsewhere |
@@ -509,7 +525,7 @@ Expected output ends with `All checks passed` (20 checks). The tests run Chromiu
 
 ## Known limitations
 
-- **Layout changes:** marks are pinned to page positions. If a site changes its layout or content, or the window is a different width, marks can drift. Handmark warns and offers **Match width**.
+- **Layout changes:** marks follow their content when the layout changes, but if the text they were drawn on is edited or removed, they stay at their original position. Content that scrolls inside its own box (not with the page) is not tracked while it scrolls.
 - **Pages that scroll inside a panel:** on apps that scroll an inner area rather than the whole page (some web mail and document apps), drawings follow the window, not the inner area.
 - **Full-page screenshots** repeat sticky headers and footers on every screen.
 - **Blocked pages:** Chrome doesn't allow extensions on `chrome://` pages, the Web Store or the PDF viewer.

@@ -24,6 +24,7 @@
   const DEFAULTS = Object.freeze({
     tool: 'brush', shape: 'square', color: '#FFC702', custom: '#2F6BFF', size: 2, stab: 1,
     fade: false, fadeMs: 5000, layout: 'side', keepDefault: true,
+    follow: true, playCountdown: true, playTogether: false, playSpeed: 2, playHide: 3,
   });
 
   const LIMITS = Object.freeze({
@@ -35,6 +36,7 @@
     pages: 10000,
     importBytes: 50 * 1024 * 1024,
     coord: 1e6,
+    anchorDepth: 64,
   });
 
   // Query parameters that only track where a click came from. Removing them
@@ -76,6 +78,11 @@
     if (FADE_TIMES.includes(s.fadeMs)) o.fadeMs = s.fadeMs;
     if (LAYOUTS.includes(s.layout)) o.layout = s.layout;
     o.keepDefault = s.keepDefault !== false;
+    o.follow = s.follow !== false;
+    o.playCountdown = s.playCountdown !== false;
+    o.playTogether = s.playTogether === true;
+    if ([1, 2, 3].includes(s.playSpeed)) o.playSpeed = s.playSpeed;
+    if (typeof s.playHide === 'number' && s.playHide >= 0 && s.playHide <= 600) o.playHide = Math.round(s.playHide * 10) / 10;
     return o;
   }
 
@@ -85,7 +92,35 @@
   //   box:   { t: 'box', c, w, sh: 'square'|'round'|'oval', x, y, bw, bh, seed }
   //          x, y is the top-left corner, bw × bh the size; seed fixes the hand-drawn wobble.
   // Coordinates are document pixels; ms is time since the stroke started.
+  // Any of them can also have `a` (and arrows `b`, for the tip): what the mark is attached to. See anchor.js.
+  // An invalid anchor is dropped and the mark is kept.
   function sanitizeStroke(s) {
+    const o = sanitizeMark(s);
+    if (!o) return null;
+    const a = sanitizeAnchor(s.a), b = o.t === 'arrow' ? sanitizeAnchor(s.b) : null;
+    if (a) o.a = a;
+    if (b) o.b = b;
+    return o;
+  }
+  const ANCHOR_KINDS = ['fit', 'line', 'move', 'scale', 'side'];
+  const isCount = (v) => Number.isInteger(v) && v >= 0 && v <= LIMITS.coord;
+  function sanitizeRef(r) {
+    if (!r || typeof r !== 'object' || !Array.isArray(r.p) || r.p.length > LIMITS.anchorDepth || !r.p.every(isCount)) return null;
+    if (typeof r.g !== 'string' || !/^[a-z][a-z0-9._:-]{0,39}$/i.test(r.g) || typeof r.h !== 'string' || !/^[a-z0-9]{0,8}$/.test(r.h)) return null;
+    const o = { p: r.p.slice(), g: r.g, h: r.h };
+    if (isCount(r.o) && isCount(r.n) && r.n > 0) { o.o = r.o; o.n = r.n; }
+    return o;
+  }
+  function sanitizeAnchor(a) {
+    if (!a || typeof a !== 'object' || !ANCHOR_KINDS.includes(a.k)) return null;
+    const s = sanitizeRef(a.s), e = a.e === undefined ? undefined : sanitizeRef(a.e);
+    if (!s || e === null || !Array.isArray(a.r) || a.r.length !== 4 || !a.r.every(isNum) || a.r[2] <= 0 || a.r[3] <= 0) return null;
+    const o = { k: a.k, s, r: a.r.slice() };
+    if (e) o.e = e;
+    if (Array.isArray(a.q) && a.q.length === 2 && a.q.every(isNum)) o.q = a.q.slice();
+    return o;
+  }
+  function sanitizeMark(s) {
     if (!s || typeof s !== 'object') return null;
     if (s.t === 'text') {
       if (typeof s.v !== 'string') return null;

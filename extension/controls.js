@@ -22,6 +22,8 @@
     eraser: [['path', 'M7 20h12'], ['path', 'M4 15l9-9 6 6-7 7H8z']],
     through: [['path', 'M6 3l12 7-6 1.5L9 18z']],
     fade: [['circle', 12, 13, 7], ['path', 'M12 9v4l2.5 2M9 3h6']],
+    play: [['path', 'M7 4.5l12 7.5-12 7.5z']],
+    stop: [['path', 'M6.5 6.5h11v11h-11z']],
     undo: [['path', 'M9 14L4 9l5-5'], ['path', 'M4 9h10a6 6 0 010 12h-3']],
     redo: [['path', 'M15 14l5-5-5-5'], ['path', 'M20 9H10a6 6 0 000 12h3']],
     clear: [['path', 'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13']],
@@ -56,6 +58,8 @@
 .hmc button{font:inherit;color:#d8d3c9;background:transparent;border:0;cursor:pointer;margin:0}
 .hmc .t{width:34px;height:34px;border-radius:7px;display:grid;place-items:center;flex:none;padding:0}
 .hmc .t:hover{background:#2f2d29}
+.hmc .t.counting{background:#FFC702;color:#141312}
+.hmc .num{font:800 21px/1 system-ui,sans-serif}
 .hmc .t[aria-pressed="true"]{background:#FFC702;color:#141312}
 .hmc svg{width:18px;height:18px;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 .hmc .sw{width:22px;height:22px;border-radius:50%;border:2px solid #3c3a35;margin:0 2px;padding:0;flex:none}
@@ -131,7 +135,21 @@
 
     const pageRow = group('Page');
     const fadeBtn = tbtn('fade', 'Fade new marks (G)', () => opts.onSetting({ fade: !current.fade }));
+    const playBtn = tbtn('play', '', () => opts.onAction('play'));
+    let shown = null;
+    // count: seconds left before playback starts, shown on the button itself
+    function setPlaying(on, count = 0) {
+      const key = on + ':' + count;
+      if (key === shown) return;
+      shown = key;
+      playBtn.replaceChildren(on && count ? el('b', 'num', String(count)) : icon(doc, on ? 'stop' : 'play'));
+      playBtn.classList.toggle('counting', !!(on && count));
+      playBtn.title = on ? 'Stop (Esc)' : 'Play: re-draw everything (Shift+P)';
+      playBtn.setAttribute('aria-label', on ? 'Stop' : 'Play drawings');
+    }
+    setPlaying(false);
     pageRow.append(
+      playBtn,
       fadeBtn,
       tbtn('undo', 'Undo (Ctrl+Z)', () => opts.onAction('undo')),
       tbtn('redo', 'Redo (Ctrl+Shift+Z)', () => opts.onAction('redo')),
@@ -169,7 +187,7 @@
       fadeBtn.title = s.fade ? `Fade on: new marks disappear after ${s.fadeMs / 1000} s (G)` : 'Fade new marks (G)';
     }
     update(HM.DEFAULTS);
-    return { el: root, update, closeMenu };
+    return { el: root, update, setPlaying, closeMenu };
   }
 
   globalThis.HandmarkControls = Object.freeze({ build, CSS, icon });

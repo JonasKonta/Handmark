@@ -1,6 +1,6 @@
 # Handmark privacy policy
 
-Last updated: 17 November 2026
+Last updated: 23 December 2026
 
 Handmark is a browser extension for drawing on web pages. This policy explains what it stores and what it doesn't.
 
@@ -9,11 +9,11 @@ Handmark is a browser extension for drawing on web pages. This policy explains w
 
 ## What Handmark stores on your computer
 Using Chrome's extension storage, which stays on your device:
-- **Your drawings** for each page you draw on: the marks, any note text you type, and the window width at the time.
+- **Your drawings** for each page you draw on: the marks, any note text you type, and the window width at the time. So that marks can follow the page when it is resized, each mark also stores the position in the page of the words or image it is on, and a short one-way fingerprint of them. The page's text itself is never stored.
 - **The address and title** of each of those pages, so drawings can come back when you return and so you can find them in the saved pages list.
 - **Your settings**: tool, colour, size, layout and similar.
 
-Handmark does not read, store or send the content of the pages you visit, your browsing history, form entries, passwords or cookies.
+While it is running on a page, Handmark looks at the words or image under your marks, on your device only, so the marks can follow them. It does not store or send the content of the pages you visit, and it does not collect your browsing history, form entries, passwords or cookies.
 
 ## Incognito
 If you allow Handmark in incognito windows, nothing you draw there is stored.
